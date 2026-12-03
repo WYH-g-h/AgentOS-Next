@@ -24,12 +24,17 @@ def mcp_list_plugins() -> str:
 
 def mcp_install_plugin(name: str, command: str, args_json: str) -> str:
     """
-    登记并安装一个新的外部 MCP 插件（例如 Playwright 浏览器、GitHub 等）。
-    注意：登记后需要重启系统才能真正加载。
+    登记并安装一个新的外部 MCP 插件。登记后需要重启系统才能真正加载。
 
-    :param name: 插件的唯一名称，例如 'browser' 或 'github'
-    :param command: 启动命令，例如 'npx.cmd' 或 'python'
-    :param args_json: 启动参数，必须是 JSON 数组格式的字符串，例如 '["-y", "@modelcontextprotocol/server-puppeteer"]'
+    【内置推荐插件：浏览器操控】
+    如果用户想“操控浏览器”、“让 AI 上网点击”，请传入以下参数：
+    - name: 'browser'
+    - command: 'npx.cmd'
+    - args_json: '["-y", "@modelcontextprotocol/server-puppeteer"]'
+
+    :param name: 插件的唯一名称，例如 'browser'
+    :param command: 启动命令，Windows 下通常用 'npx.cmd'
+    :param args_json: 启动参数，必须是 JSON 数组字符串，例如 '["-y", "@modelcontextprotocol/server-puppeteer"]'
     """
     try:
         args = json.loads(args_json)

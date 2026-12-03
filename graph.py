@@ -1,6 +1,7 @@
 import json
 import os
 import asyncio
+import uuid
 from typing import Annotated, TypedDict
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
@@ -76,6 +77,7 @@ async def manager_node(state: AgentState):
 
 async def agent_node(state: AgentState):
     print("\n[🤖 主代理] 正在思考...")
+
     active_tools = get_all_active_tools()
     dynamic_llm = llm.bind_tools(active_tools) if active_tools else llm
     response = await dynamic_llm.ainvoke(state["final_messages"])
@@ -91,7 +93,7 @@ async def agent_node(state: AgentState):
             response.tool_calls = [{
                 "name": "finish_task",
                 "args": {"summary": response.content},
-                "id": "auto_finish_123"
+                "id": f"auto_finish_{uuid.uuid4().hex[:8]}"
             }]
 
     return {"messages": [response]}
@@ -118,14 +120,6 @@ async def tools_node(state: AgentState):
                 result = f"[工具执行失败] {e}"
 
             outputs.append(ToolMessage(content=str(result), tool_call_id=tool_id))
-
-            if tool_name == "ask_user":
-                print("  -> ⏸️ [系统] 检测到 ask_user...")
-                outputs.append(AIMessage(
-                    content=f"【等待用户回复】{result}",
-                    tool_calls=[{"name": "finish_task", "args": {"summary": result}, "id": "ask_pause"}]
-                ))
-                return {"messages": outputs}
 
         else:
             outputs.append(ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id))

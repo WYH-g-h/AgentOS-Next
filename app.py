@@ -16,9 +16,11 @@ st.set_page_config(page_title="Agent OS", page_icon="🤖", layout="centered")
 st.title("🤖 My Agent OS")
 st.caption("底层引擎：LangGraph + MCP + 文件系统记忆")
 
+
 @st.cache_resource
 def get_engine():
     return agent_app
+
 
 engine = get_engine()
 
@@ -72,42 +74,39 @@ user_query = st.chat_input("请输入你的指令...")
 if user_query:
     with st.chat_message("user"):
         st.write(user_query)
+    # 直接把用户输入追加到历史，不做前端清洗
     st.session_state.chat_history.append(HumanMessage(content=user_query))
 
     with st.chat_message("assistant"):
         with st.spinner("Agent 正在思考..."):
-            # 构造干净历史
-            clean_history = []
-            for msg in st.session_state.chat_history:
-                if isinstance(msg, HumanMessage):
-                    clean_history.append(msg)
-                elif isinstance(msg, AIMessage) and msg.content:
-                    clean_history.append(msg)
+            # 🌟 直接把全量历史传进去，清洗工作全权交给底层的 ContextManager
+            inputs = {"messages": st.session_state.chat_history, "steps": 0}
 
-            inputs = {"messages": clean_history, "steps": 0}
-            final_response = ""
-            trace_messages = []
+            # 使用字典来收集异步结果
+            run_result = {"final_response": "", "trace_messages": []}
 
             async def run_agent():
-                nonlocal final_response, trace_messages
                 try:
                     async for event in engine.astream(inputs, stream_mode="values", config=config):
                         if "messages" not in event or not event["messages"]:
                             continue
                         last_msg = event["messages"][-1]
-                        trace_messages = event["messages"]
+                        run_result["trace_messages"] = event["messages"]
 
                         if isinstance(last_msg, AIMessage):
                             if last_msg.content:
-                                final_response = last_msg.content
+                                run_result["final_response"] = last_msg.content
                             elif getattr(last_msg, "tool_calls", []):
                                 for tc in last_msg.tool_calls:
                                     if tc["name"] == "finish_task":
-                                        final_response = tc["args"].get("summary", "")
+                                        run_result["final_response"] = tc["args"].get("summary", "")
                 except Exception as e:
-                    final_response = f"❌ 引擎运行崩溃: {str(e)}"
+                    run_result["final_response"] = f"❌ 引擎运行崩溃: {str(e)}"
 
             asyncio.run(run_agent())
+
+            final_response = run_result["final_response"]
+            trace_messages = run_result["trace_messages"]
 
             current_state = engine.get_state(config)
             is_interrupted = current_state.next and "approval" in current_state.next
@@ -117,13 +116,13 @@ if user_query:
                     final_response = "（任务执行完毕）"
                 st.write(final_response)
 
-                if not isinstance(st.session_state.chat_history[-1], AIMessage) or st.session_state.chat_history[-1].content != final_response:
+                if not isinstance(st.session_state.chat_history[-1], AIMessage) or st.session_state.chat_history[
+                    -1].content != final_response:
                     st.session_state.chat_history.append(AIMessage(content=final_response))
 
                 memory_mgr.save_chat_history(st.session_state.chat_history)
                 if trace_messages:
                     memory_mgr.save_execution_trace(trace_messages)
-
 # ==========================================
 # 5. 渲染审批面板（独立于输入）
 # ==========================================
@@ -143,32 +142,33 @@ if current_state and current_state.next and "approval" in current_state.next:
         with col1:
             if st.button("✅ 同意执行", key="approve_btn", use_container_width=True):
                 with st.spinner("执行中..."):
-                    resume_response = ""
+                    resume_result = {"response": ""}
 
+
+                    # 🌟 核心修复：不需要手动 update_state，直接恢复！
                     async def resume_agent():
-                        nonlocal resume_response
                         try:
                             async for event in engine.astream(None, config=config):
                                 if "messages" not in event or not event["messages"]:
                                     continue
-
                                 last_event_msg = event["messages"][-1]
                                 if isinstance(last_event_msg, AIMessage):
                                     if last_event_msg.content:
-                                        resume_response = last_event_msg.content
+                                        resume_result["response"] = last_event_msg.content
                                     elif getattr(last_event_msg, "tool_calls", []):
                                         for tc in last_event_msg.tool_calls:
                                             if tc["name"] == "finish_task":
-                                                resume_response = tc["args"].get("summary", "")
+                                                resume_result["response"] = tc["args"].get("summary", "")
                         except Exception as e:
                             print(f"恢复运行时崩溃: {e}")
 
+
                     asyncio.run(resume_agent())
 
-                    if resume_response:
-                        st.session_state.chat_history.append(AIMessage(content=resume_response))
+                    if resume_result["response"]:
+                        st.session_state.chat_history.append(AIMessage(content=resume_result["response"]))
                         memory_mgr.save_chat_history(st.session_state.chat_history)
-                        st.success(resume_response)
+                        st.success(resume_result["response"])
                 st.rerun()
 
         with col2:
@@ -180,30 +180,30 @@ if current_state and current_state.next and "approval" in current_state.next:
                 engine.update_state(config, {"messages": [reject_msg]})
 
                 with st.spinner("处理中..."):
-                    resume_response = ""
+                    reject_result = {"response": ""}
+
 
                     async def resume_reject():
-                        nonlocal resume_response
                         try:
                             async for event in engine.astream(None, config=config):
                                 if "messages" not in event or not event["messages"]:
                                     continue
-
                                 last_event_msg = event["messages"][-1]
                                 if isinstance(last_event_msg, AIMessage):
                                     if last_event_msg.content:
-                                        resume_response = last_event_msg.content
+                                        reject_result["response"] = last_event_msg.content
                                     elif getattr(last_event_msg, "tool_calls", []):
                                         for tc in last_event_msg.tool_calls:
                                             if tc["name"] == "finish_task":
-                                                resume_response = tc["args"].get("summary", "")
+                                                reject_result["response"] = tc["args"].get("summary", "")
                         except Exception as e:
                             print(f"拒绝恢复时崩溃: {e}")
 
+
                     asyncio.run(resume_reject())
 
-                    if resume_response:
-                        st.session_state.chat_history.append(AIMessage(content=resume_response))
+                    if reject_result["response"]:
+                        st.session_state.chat_history.append(AIMessage(content=reject_result["response"]))
                         memory_mgr.save_chat_history(st.session_state.chat_history)
-                        st.info(resume_response)
+                        st.info(reject_result["response"])
                 st.rerun()

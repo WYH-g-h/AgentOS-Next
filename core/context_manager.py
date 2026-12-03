@@ -1,7 +1,7 @@
 import os
 import json
 import tiktoken
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+from langchain_core.messages import SystemMessage, HumanMessage, AIMessage,ToolMessage
 from config import BASE_DIR
 
 from core.skill_router import skill_router
@@ -44,18 +44,8 @@ class ContextManager:
             print(f"  -> [大管家] 已注入 {len(skill_router.skills_meta)} 个技能元数据")
 
         packed_messages = [SystemMessage(content=sys_prompt)]
-
-        current_tokens = self._count_tokens(sys_prompt)
-        print(f"当前上下文token数：{current_tokens}")
-
-        # 滑动窗口（内存级别截断，防止单次超长输入）
-        history = messages[:-1]
-        recent_history = history[-self.max_recent_messages:]
-
-        for msg in recent_history:
-            packed_messages.append(msg)
-
-        packed_messages.append(messages[-1])
+        recent_history = messages[-self.max_recent_messages:]
+        packed_messages.extend(recent_history)
         return packed_messages
 
 
