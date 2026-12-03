@@ -45,11 +45,14 @@ with st.sidebar:
         if os.path.exists(memory_mgr.chat_history_file):
             with open(memory_mgr.chat_history_file, 'w', encoding='utf-8') as f:
                 f.write("[]")
+
+        # 🌟 终极杀招：直接掀桌子，把 LangGraph 的记忆彻底干掉！
         try:
             engine.update_state(config, {"messages": []})
         except:
             pass
-        st.success("对话已清空！")
+
+        st.success("对话和图状态已彻底清空！")
         st.rerun()
 
 # ==========================================
@@ -80,7 +83,7 @@ if user_query:
     with st.chat_message("assistant"):
         with st.spinner("Agent 正在思考..."):
             # 🌟 直接把全量历史传进去，清洗工作全权交给底层的 ContextManager
-            inputs = {"messages": st.session_state.chat_history, "steps": 0}
+            inputs = {"messages": [HumanMessage(content=user_query)], "steps": 0}
 
             # 使用字典来收集异步结果
             run_result = {"final_response": "", "trace_messages": []}
