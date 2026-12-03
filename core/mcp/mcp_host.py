@@ -16,10 +16,9 @@ def send_mcp_request(req_dict):
     return mcp_client_instance.send_request(req_dict)
 
 def get_custom_tools():
-    """获取当前激活的工具，并转换成大模型能用的格式"""
+    """获取当前激活的工具，并转换成大模型能用的异步格式"""
     res = send_mcp_request({"action": "list_tools"})
     if res.get("status") != "success":
-        print(f"[警告] 获取工具列表失败: {res.get('result')}")
         return []
 
     lc_tools = []
@@ -28,7 +27,6 @@ def get_custom_tools():
         props = t["parameters"].get("properties", {})
         required = t["parameters"].get("required", [])
 
-        # 动态生成参数模型
         for p_name, p_info in props.items():
             type_map = {"string": str, "integer": int, "number": float, "boolean": bool}
             py_type = type_map.get(p_info.get("type"), str)
@@ -38,23 +36,21 @@ def get_custom_tools():
                 server_default = p_info.get("default", None)
                 fields[p_name] = (py_type, server_default)
 
-        # 如果有参数，生成 Pydantic 模型，否则用 None
         ArgsSchema = create_model(f"{t['name']}_args", **fields) if fields else None
 
-        # 定义工具的实际执行逻辑（闭包）
+        # 🌟 核心改造：将执行函数改为异步
         def create_exec_func(tool_name):
-            def _exec(**kwargs):
+            async def _exec(**kwargs):
                 print(f"  -> [MCP通信] 正在调用 {tool_name}，参数: {kwargs}")
                 resp = send_mcp_request({"action": "call_tool", "tool": tool_name, "args": kwargs})
                 if resp.get("status") == "success":
                     return str(resp.get("result"))
                 else:
                     return f"[工具执行失败] {resp.get('result')}"
-
             return _exec
 
         lc_tools.append(StructuredTool.from_function(
-            func=create_exec_func(t["name"]),
+            coroutine=create_exec_func(t["name"]), # 🌟 使用 coroutine 参数
             name=t["name"],
             description=t["description"],
             args_schema=ArgsSchema

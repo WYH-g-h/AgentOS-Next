@@ -46,7 +46,7 @@ else:
 # ==========================================
 # 3. 节点函数定义
 # ==========================================
-def manager_node(state: AgentState):
+async def manager_node(state: AgentState):
     print("\n[🧹 大管家] 正在打包上下文...")
 
     # 提取最新的用户提问
@@ -74,11 +74,11 @@ def manager_node(state: AgentState):
     }
 
 
-def agent_node(state: AgentState):
+async def agent_node(state: AgentState):
     print("\n[🤖 主代理] 正在思考...")
     active_tools = get_all_active_tools()
     dynamic_llm = llm.bind_tools(active_tools) if active_tools else llm
-    response = dynamic_llm.invoke(state["final_messages"])
+    response = await dynamic_llm.ainvoke(state["final_messages"])
 
     if getattr(response, "tool_calls", []):
         for tc in response.tool_calls:
@@ -97,53 +97,38 @@ def agent_node(state: AgentState):
     return {"messages": [response]}
 
 
-def tools_node(state: AgentState):
+async def tools_node(state: AgentState):
     print("\n[⚙️ 执行器] 正在执行工具...")
     last_msg = state["messages"][-1]
     outputs = []
 
     active_tools = get_all_active_tools()
     tool_map = {t.name: t for t in active_tools}
-    executed_signatures = set()
 
+    # 顺序遍历，严格对齐
     for tool_call in last_msg.tool_calls:
         tool_name = tool_call["name"]
-        signature = f"{tool_name}_{json.dumps(tool_call['args'], sort_keys=True)}"
-        if signature in executed_signatures:
-            continue
-        executed_signatures.add(signature)
+        tool_id = tool_call["id"]
 
         if tool_name in tool_map:
             tool = tool_map[tool_name]
-
-            # 兼容同步与异步工具
             try:
-                result = tool.invoke(tool_call["args"])
-            except NotImplementedError:
-                try:
-                    result = asyncio.run(tool.ainvoke(tool_call["args"]))
-                except Exception as e:
-                    result = f"[异步执行失败] {e}"
+                result = await tool.ainvoke(tool_call["args"])
             except Exception as e:
                 result = f"[工具执行失败] {e}"
 
-            outputs.append(ToolMessage(content=str(result), tool_call_id=tool_call["id"]))
+            outputs.append(ToolMessage(content=str(result), tool_call_id=tool_id))
 
-            # 处理 ask_user 的暂停逻辑
             if tool_name == "ask_user":
-                print("  -> ⏸️ [系统] 检测到 ask_user，挂起当前图，等待用户回复。")
+                print("  -> ⏸️ [系统] 检测到 ask_user...")
                 outputs.append(AIMessage(
                     content=f"【等待用户回复】{result}",
                     tool_calls=[{"name": "finish_task", "args": {"summary": result}, "id": "ask_pause"}]
                 ))
                 return {"messages": outputs}
 
-            # 处理工具失败的熔断提示
-            if "失败" in str(result) or "报错" in str(result) or "超时" in str(result):
-                print(f"  -> ⚠️ 检测到工具失败，强制中止后续重试。")
-                outputs[-1].content += "\n\n【⚠️ 系统强制指令】：该工具已执行失败或超时，请立刻停止重试！直接向用户报告失败原因，并调用 finish_task 结束任务。"
         else:
-            outputs.append(ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_call["id"]))
+            outputs.append(ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id))
 
     return {"messages": outputs}
 

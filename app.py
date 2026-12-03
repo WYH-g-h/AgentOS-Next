@@ -1,8 +1,13 @@
 import streamlit as st
 import os
+import asyncio
+import nest_asyncio
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from graph import app as agent_app
 from core.memory_manager import memory_mgr
+
+# 🌟 核心修复：必须在最顶部应用补丁，否则后面的异步循环会直接崩溃
+nest_asyncio.apply()
 
 # ==========================================
 # 1. 页面配置与缓存引擎
@@ -11,11 +16,9 @@ st.set_page_config(page_title="Agent OS", page_icon="🤖", layout="centered")
 st.title("🤖 My Agent OS")
 st.caption("底层引擎：LangGraph + MCP + 文件系统记忆")
 
-
 @st.cache_resource
 def get_engine():
     return agent_app
-
 
 engine = get_engine()
 
@@ -40,6 +43,10 @@ with st.sidebar:
         if os.path.exists(memory_mgr.chat_history_file):
             with open(memory_mgr.chat_history_file, 'w', encoding='utf-8') as f:
                 f.write("[]")
+        try:
+            engine.update_state(config, {"messages": []})
+        except:
+            pass
         st.success("对话已清空！")
         st.rerun()
 
@@ -69,42 +76,48 @@ if user_query:
 
     with st.chat_message("assistant"):
         with st.spinner("Agent 正在思考..."):
-            inputs = {"messages": st.session_state.chat_history, "steps": 0}
+            # 构造干净历史
+            clean_history = []
+            for msg in st.session_state.chat_history:
+                if isinstance(msg, HumanMessage):
+                    clean_history.append(msg)
+                elif isinstance(msg, AIMessage) and msg.content:
+                    clean_history.append(msg)
+
+            inputs = {"messages": clean_history, "steps": 0}
             final_response = ""
             trace_messages = []
 
-            try:
-                # 运行图
-                for event in engine.stream(inputs, stream_mode="values", config=config):
-                    if "messages" not in event or not event["messages"]:
-                        continue
-
-                    last_msg = event["messages"][-1]
-                    if "messages" in event:
+            async def run_agent():
+                nonlocal final_response, trace_messages
+                try:
+                    async for event in engine.astream(inputs, stream_mode="values", config=config):
+                        if "messages" not in event or not event["messages"]:
+                            continue
+                        last_msg = event["messages"][-1]
                         trace_messages = event["messages"]
 
-                    if isinstance(last_msg, AIMessage):
-                        if last_msg.content:
-                            final_response = last_msg.content
-                        elif getattr(last_msg, "tool_calls", []):
-                            for tc in last_msg.tool_calls:
-                                if tc["name"] == "finish_task":
-                                    final_response = tc["args"].get("summary", "")
-            except Exception as e:
-                final_response = f"❌ 引擎运行崩溃: {str(e)}"
+                        if isinstance(last_msg, AIMessage):
+                            if last_msg.content:
+                                final_response = last_msg.content
+                            elif getattr(last_msg, "tool_calls", []):
+                                for tc in last_msg.tool_calls:
+                                    if tc["name"] == "finish_task":
+                                        final_response = tc["args"].get("summary", "")
+                except Exception as e:
+                    final_response = f"❌ 引擎运行崩溃: {str(e)}"
 
-            # 检查是否被 interrupt 拦截
+            asyncio.run(run_agent())
+
             current_state = engine.get_state(config)
             is_interrupted = current_state.next and "approval" in current_state.next
 
             if not is_interrupted:
-                # 正常结束
                 if not final_response:
                     final_response = "（任务执行完毕）"
                 st.write(final_response)
 
-                if not isinstance(st.session_state.chat_history[-1], AIMessage) or st.session_state.chat_history[
-                    -1].content != final_response:
+                if not isinstance(st.session_state.chat_history[-1], AIMessage) or st.session_state.chat_history[-1].content != final_response:
                     st.session_state.chat_history.append(AIMessage(content=final_response))
 
                 memory_mgr.save_chat_history(st.session_state.chat_history)
@@ -126,27 +139,36 @@ if current_state and current_state.next and "approval" in current_state.next:
                 st.code(f"请求执行工具: {tc['name']}\n参数: {tc['args']}", language="json")
 
         col1, col2 = st.columns(2)
+
         with col1:
             if st.button("✅ 同意执行", key="approve_btn", use_container_width=True):
                 with st.spinner("执行中..."):
                     resume_response = ""
-                    # 🌟 核心修复：恢复运行并提取最终结果（加了安全锁）
-                    for event in engine.stream(None, config=config):
-                        if "messages" not in event or not event["messages"]:
-                            continue
 
-                        last_msg = event["messages"][-1]
-                        if isinstance(last_msg, AIMessage):
-                            if last_msg.content:
-                                resume_response = last_msg.content
-                            elif getattr(last_msg, "tool_calls", []):
-                                for tc in last_msg.tool_calls:
-                                    if tc["name"] == "finish_task":
-                                        resume_response = tc["args"].get("summary", "")
+                    async def resume_agent():
+                        nonlocal resume_response
+                        try:
+                            async for event in engine.astream(None, config=config):
+                                if "messages" not in event or not event["messages"]:
+                                    continue
+
+                                last_event_msg = event["messages"][-1]
+                                if isinstance(last_event_msg, AIMessage):
+                                    if last_event_msg.content:
+                                        resume_response = last_event_msg.content
+                                    elif getattr(last_event_msg, "tool_calls", []):
+                                        for tc in last_event_msg.tool_calls:
+                                            if tc["name"] == "finish_task":
+                                                resume_response = tc["args"].get("summary", "")
+                        except Exception as e:
+                            print(f"恢复运行时崩溃: {e}")
+
+                    asyncio.run(resume_agent())
 
                     if resume_response:
                         st.session_state.chat_history.append(AIMessage(content=resume_response))
                         memory_mgr.save_chat_history(st.session_state.chat_history)
+                        st.success(resume_response)
                 st.rerun()
 
         with col2:
@@ -156,23 +178,32 @@ if current_state and current_state.next and "approval" in current_state.next:
                     tool_call_id=last_msg.tool_calls[0]["id"]
                 )
                 engine.update_state(config, {"messages": [reject_msg]})
+
                 with st.spinner("处理中..."):
                     resume_response = ""
-                    # 🌟 核心修复：恢复运行并提取拒绝后的回复（加了安全锁）
-                    for event in engine.stream(None, config=config):
-                        if "messages" not in event or not event["messages"]:
-                            continue
 
-                        last_msg = event["messages"][-1]
-                        if isinstance(last_msg, AIMessage):
-                            if last_msg.content:
-                                resume_response = last_msg.content
-                            elif getattr(last_msg, "tool_calls", []):
-                                for tc in last_msg.tool_calls:
-                                    if tc["name"] == "finish_task":
-                                        resume_response = tc["args"].get("summary", "")
+                    async def resume_reject():
+                        nonlocal resume_response
+                        try:
+                            async for event in engine.astream(None, config=config):
+                                if "messages" not in event or not event["messages"]:
+                                    continue
+
+                                last_event_msg = event["messages"][-1]
+                                if isinstance(last_event_msg, AIMessage):
+                                    if last_event_msg.content:
+                                        resume_response = last_event_msg.content
+                                    elif getattr(last_event_msg, "tool_calls", []):
+                                        for tc in last_event_msg.tool_calls:
+                                            if tc["name"] == "finish_task":
+                                                resume_response = tc["args"].get("summary", "")
+                        except Exception as e:
+                            print(f"拒绝恢复时崩溃: {e}")
+
+                    asyncio.run(resume_reject())
 
                     if resume_response:
                         st.session_state.chat_history.append(AIMessage(content=resume_response))
                         memory_mgr.save_chat_history(st.session_state.chat_history)
+                        st.info(resume_response)
                 st.rerun()
