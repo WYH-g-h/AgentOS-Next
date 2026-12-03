@@ -1,0 +1,56 @@
+import json
+from config import WORKSPACE_DIR
+import os
+import sys
+
+MCP_REGISTRY_FILE = os.path.join(WORKSPACE_DIR, "mcp_registry.json")
+
+def mcp_list_plugins() -> str:
+    """
+    列出当前系统中已登记的所有外部 MCP 插件。
+    当你想知道自己拥有哪些外挂能力时调用。
+    """
+    if not os.path.exists(MCP_REGISTRY_FILE):
+        return "当前没有登记任何外部 MCP 插件。"
+    try:
+        with open(MCP_REGISTRY_FILE, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+            if not data:
+                return "当前没有登记任何外部 MCP 插件。"
+            return json.dumps(data, ensure_ascii=False, indent=2)
+    except Exception as e:
+        return f"读取插件库失败: {e}"
+
+
+def mcp_install_plugin(name: str, command: str, args_json: str) -> str:
+    """
+    登记并安装一个新的外部 MCP 插件（例如 Playwright 浏览器、GitHub 等）。
+    注意：登记后需要重启系统才能真正加载。
+
+    :param name: 插件的唯一名称，例如 'browser' 或 'github'
+    :param command: 启动命令，例如 'npx.cmd' 或 'python'
+    :param args_json: 启动参数，必须是 JSON 数组格式的字符串，例如 '["-y", "@modelcontextprotocol/server-puppeteer"]'
+    """
+    try:
+        args = json.loads(args_json)
+        if not isinstance(args, list):
+            return "❌ 错误：args_json 必须是 JSON 数组格式，例如 '[\"-y\", \"包名\"]'"
+
+        data = {}
+        if os.path.exists(MCP_REGISTRY_FILE):
+            with open(MCP_REGISTRY_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+
+        # 写入注册表
+        data[name] = {
+            "command": command,
+            "args": args,
+            "transport": "stdio"
+        }
+
+        with open(MCP_REGISTRY_FILE, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+
+        return f"✅ 插件 '{name}' 已成功登记。请在下一轮对话重启系统以使其生效。"
+    except Exception as e:
+        return f"❌ 登记失败: {e}"

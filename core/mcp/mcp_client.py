@@ -20,7 +20,7 @@ class MCPClient:
 
     def start_server(self):
         project_root = BASE_DIR
-        server_script=os.path.join(CORE_DIR,'mcp_server.py')
+        server_script=os.path.join(CORE_DIR,'mcp','mcp_server.py')
         env["PYTHONPATH"] = project_root + os.pathsep + env.get("PYTHONPATH", "")
         print(f"[MCP Client] 正在启动子进程: {server_script}")
         self.process= subprocess.Popen(

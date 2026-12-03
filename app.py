@@ -1,28 +1,17 @@
 import streamlit as st
-from core.context_manager import context_mgr
-from graph import app as agent_app
-from langchain_core.messages import HumanMessage, AIMessage,ToolMessage
-from core.consolidation_worker import worker
-import json
 import os
-from config import BASE_DIR
-
-# 1. 启动后台巩固工人
-worker.start()
-
-# 2. 启动时：从 JSON 恢复历史对话
-if "chat_history" not in st.session_state:
-    st.session_state.chat_history = context_mgr.load_hot_memory()
+from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+from graph import app as agent_app
+from core.memory_manager import memory_mgr
 
 # ==========================================
 # 1. 页面配置与缓存引擎
 # ==========================================
 st.set_page_config(page_title="Agent OS", page_icon="🤖", layout="centered")
 st.title("🤖 My Agent OS")
-st.caption("底层引擎：LangGraph + MCP + 向量记忆")
+st.caption("底层引擎：LangGraph + MCP + 文件系统记忆")
 
 
-# 关键：告诉 Streamlit 缓存这个图，不要每次刷新都重启 MCP 子进程
 @st.cache_resource
 def get_engine():
     return agent_app
@@ -30,115 +19,160 @@ def get_engine():
 
 engine = get_engine()
 
+THREAD_ID = "user_1"
+config = {"configurable": {"thread_id": THREAD_ID}, "recursion_limit": 60}
+
 # ==========================================
-# 2. 侧边栏：展示当前挂载的工具（炫技）
+# 2. 侧边栏
 # ==========================================
 with st.sidebar:
-    st.header("⚙️ 系统工具箱")
-    st.markdown("当前系统已加载以下 MCP 工具：")
+    st.header("⚙️ 原生工具箱")
+    st.markdown("当前模型已装载极简原语：")
     st.markdown("""
-    - 🌡️ `get_current_time` (热工具)
-    - 📝 `save_user_memory` (热工具)
-    - 🧠 `recall_user_memory` (热工具)
-    - 📖 `read_skill_manual` (热工具)
-    - 🔓 `load_cold_tool` (热工具)
-    - 📂 以及隐藏的 **冷工具库** (如数学计算)
+    - 📂 `fs_read` / `fs_write` (文件读写)
+    - 🖥️ `run_shell` (沙箱执行)
+    - 🧠 基于 Markdown 树的自主记忆
     """)
 
     st.divider()
-    if st.button("清空聊天记录", use_container_width=True):
+    if st.button("清空当前对话", use_container_width=True):
         st.session_state.chat_history = []
-
-        # 物理清空热记忆文件
-        hot_file = os.path.join(BASE_DIR, "memorys", "hot_memory.json")
-        if os.path.exists(hot_file):
-            with open(hot_file, 'w', encoding='utf-8') as f:
-                json.dump([], f)
-
-        # 顺便清空后台游标，防止它重新读旧数据
-        worker_file = os.path.join(BASE_DIR, "memorys", "worker_state.json")
-        if os.path.exists(worker_file):
-            with open(worker_file, 'w', encoding='utf-8') as f:
-                json.dump({"processed_hashes": []}, f)
-
-        st.success("聊天记录已清空！")
-        st.rerun()  # 刷新页面
+        if os.path.exists(memory_mgr.chat_history_file):
+            with open(memory_mgr.chat_history_file, 'w', encoding='utf-8') as f:
+                f.write("[]")
+        st.success("对话已清空！")
+        st.rerun()
 
 # ==========================================
-# 3. 初始化网页状态
+# 3. 初始化并渲染历史记录
 # ==========================================
 if "chat_history" not in st.session_state:
-    st.session_state.chat_history = []
+    st.session_state.chat_history = memory_mgr.load_chat_history()
 
-# 渲染历史聊天记录
 for msg in st.session_state.chat_history:
     if isinstance(msg, HumanMessage):
         with st.chat_message("user"):
             st.write(msg.content)
-    elif isinstance(msg, AIMessage):
+    elif isinstance(msg, AIMessage) and msg.content:
         with st.chat_message("assistant"):
             st.write(msg.content)
 
 # ==========================================
-# 4. 接收用户输入并运行图
+# 4. 接收输入并运行图
 # ==========================================
-user_query = st.chat_input("请输入......")
+user_query = st.chat_input("请输入你的指令...")
 
 if user_query:
-    answer_file = os.path.join(BASE_DIR, "workspace", "user_answer.txt")
+    with st.chat_message("user"):
+        st.write(user_query)
+    st.session_state.chat_history.append(HumanMessage(content=user_query))
 
-    # 如果之前的对话里包含了 "[🙋 Agent 向您提问]" 的字样，说明它在等我们
-    if st.session_state.chat_history and "[🙋 Agent 向您提问]" in st.session_state.chat_history[-1].content:
-        with open(answer_file, 'w', encoding='utf-8') as f:
-            f.write(user_query)
-        # 同时，把这个回答也加到历史记录里，让 Agent 知道
-        st.session_state.chat_history.append(HumanMessage(content=f"（回答Agent的提问）：{user_query}"))
-    else:
-        # 1. 显示用户输入
-        with st.chat_message("user"):
-            st.write(user_query)
-        st.session_state.chat_history.append(HumanMessage(content=user_query))
-
-    # 2. 运行 Agent 引擎
     with st.chat_message("assistant"):
-        with st.spinner("Agent 正在检索记忆并思考..."):
-            # 构造初始状态
-            inputs = {
-                "messages": [HumanMessage(content=user_query)],
-                "steps": 0,
-                "task_plan": [],
-                "current_step": 0
-            }
+        with st.spinner("Agent 正在思考..."):
+            inputs = {"messages": st.session_state.chat_history, "steps": 0}
             final_response = ""
+            trace_messages = []
 
-            # 使用 stream 实时获取状态，这里我们只提取最终的 AI 回复
             try:
-                for event in engine.stream(inputs, stream_mode="values", config={"recursion_limit": 60}):
+                # 运行图
+                for event in engine.stream(inputs, stream_mode="values", config=config):
+                    if "messages" not in event or not event["messages"]:
+                        continue
+
                     last_msg = event["messages"][-1]
+                    if "messages" in event:
+                        trace_messages = event["messages"]
 
-                    # 1. 如果模型直接输出了文本（普通回答）
-                    if isinstance(last_msg, AIMessage) and last_msg.content:
-                        final_response = last_msg.content
-
-                    # 2. 如果模型调用了 finish_task（提取总结内容）
-                    elif isinstance(last_msg, AIMessage) and getattr(last_msg, "tool_calls", []):
-                        for tc in last_msg.tool_calls:
-                            if tc["name"] == "finish_task":
-                                final_response = tc["args"].get("summary", "")
-
-                    # 3. 如果是 ToolMessage（工具执行的返回结果），也可以作为兜底
-                    elif isinstance(last_msg, ToolMessage) and last_msg.content:
-                        # 如果前面没提取到内容，就用工具的返回结果
-                        if not final_response:
+                    if isinstance(last_msg, AIMessage):
+                        if last_msg.content:
                             final_response = last_msg.content
-
+                        elif getattr(last_msg, "tool_calls", []):
+                            for tc in last_msg.tool_calls:
+                                if tc["name"] == "finish_task":
+                                    final_response = tc["args"].get("summary", "")
             except Exception as e:
                 final_response = f"❌ 引擎运行崩溃: {str(e)}"
 
-            # 3. 显示回复并存入历史
-            if not final_response:
-                final_response = "（系统没有返回内容，请检查终端是否有报错）"
+            # 检查是否被 interrupt 拦截
+            current_state = engine.get_state(config)
+            is_interrupted = current_state.next and "approval" in current_state.next
 
-            st.write(final_response)
-            st.session_state.chat_history.append(AIMessage(content=final_response))
-            context_mgr.save_hot_memory(st.session_state.chat_history)
+            if not is_interrupted:
+                # 正常结束
+                if not final_response:
+                    final_response = "（任务执行完毕）"
+                st.write(final_response)
+
+                if not isinstance(st.session_state.chat_history[-1], AIMessage) or st.session_state.chat_history[
+                    -1].content != final_response:
+                    st.session_state.chat_history.append(AIMessage(content=final_response))
+
+                memory_mgr.save_chat_history(st.session_state.chat_history)
+                if trace_messages:
+                    memory_mgr.save_execution_trace(trace_messages)
+
+# ==========================================
+# 5. 渲染审批面板（独立于输入）
+# ==========================================
+current_state = engine.get_state(config)
+
+if current_state and current_state.next and "approval" in current_state.next:
+    with st.chat_message("assistant"):
+        st.warning("⚠️ Agent 请求执行危险操作，已被系统强行拦截！")
+
+        last_msg = current_state.values["messages"][-1]
+        for tc in last_msg.tool_calls:
+            if tc["name"] in ["run_shell", "mcp_install_plugin"]:
+                st.code(f"请求执行工具: {tc['name']}\n参数: {tc['args']}", language="json")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("✅ 同意执行", key="approve_btn", use_container_width=True):
+                with st.spinner("执行中..."):
+                    resume_response = ""
+                    # 🌟 核心修复：恢复运行并提取最终结果（加了安全锁）
+                    for event in engine.stream(None, config=config):
+                        if "messages" not in event or not event["messages"]:
+                            continue
+
+                        last_msg = event["messages"][-1]
+                        if isinstance(last_msg, AIMessage):
+                            if last_msg.content:
+                                resume_response = last_msg.content
+                            elif getattr(last_msg, "tool_calls", []):
+                                for tc in last_msg.tool_calls:
+                                    if tc["name"] == "finish_task":
+                                        resume_response = tc["args"].get("summary", "")
+
+                    if resume_response:
+                        st.session_state.chat_history.append(AIMessage(content=resume_response))
+                        memory_mgr.save_chat_history(st.session_state.chat_history)
+                st.rerun()
+
+        with col2:
+            if st.button("❌ 拒绝并中止", key="reject_btn", use_container_width=True):
+                reject_msg = ToolMessage(
+                    content="❌ 人类拒绝了该高危操作。请直接放弃执行并告知用户。",
+                    tool_call_id=last_msg.tool_calls[0]["id"]
+                )
+                engine.update_state(config, {"messages": [reject_msg]})
+                with st.spinner("处理中..."):
+                    resume_response = ""
+                    # 🌟 核心修复：恢复运行并提取拒绝后的回复（加了安全锁）
+                    for event in engine.stream(None, config=config):
+                        if "messages" not in event or not event["messages"]:
+                            continue
+
+                        last_msg = event["messages"][-1]
+                        if isinstance(last_msg, AIMessage):
+                            if last_msg.content:
+                                resume_response = last_msg.content
+                            elif getattr(last_msg, "tool_calls", []):
+                                for tc in last_msg.tool_calls:
+                                    if tc["name"] == "finish_task":
+                                        resume_response = tc["args"].get("summary", "")
+
+                    if resume_response:
+                        st.session_state.chat_history.append(AIMessage(content=resume_response))
+                        memory_mgr.save_chat_history(st.session_state.chat_history)
+                st.rerun()

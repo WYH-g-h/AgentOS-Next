@@ -7,29 +7,33 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 CORE_DIR=os.path.join(BASE_DIR,'core')
-SKILLS_DIR = os.path.join(BASE_DIR, 'skills')
-MCP_SERVER_DIR=os.path.join(BASE_DIR,'mcp_servers')
-
-MEMORY_BASE_DIR = os.path.join(BASE_DIR, 'memorys')
-
-DB_DIR = os.path.join(MEMORY_BASE_DIR,'memory_db')
-RAG_DB=os.path.join(BASE_DIR, "memorys", "rag_db")
 
 WORKSPACE_DIR = os.path.join(BASE_DIR, "workspace")
+MEMORY_DIR=os.path.join(WORKSPACE_DIR,"memory")
+
+# 🌟 分区定义
+MEM_RESOURCES_DIR = os.path.join(MEMORY_DIR, "resources")   # 外部知识
+MEM_USER_DIR = os.path.join(MEMORY_DIR, "user")             # 用户画像/偏好
+
+MEM_DAILY_LOGS=os.path.join(MEMORY_DIR, "daily_logs")       # 历史日志
+
+
+MEM_AGENT_DIR = os.path.join(MEMORY_DIR, "agent")           # agent 自身经验
+MEM_AGENT_SKILLS = os.path.join(MEM_AGENT_DIR, "skills")    # agent 技能
+MEM_AGENT_MEMS = os.path.join(MEM_AGENT_DIR, "memories")    # agent 经验
+
 
 os.makedirs(WORKSPACE_DIR, exist_ok=True)
-os.makedirs(MEMORY_BASE_DIR, exist_ok=True)
-os.makedirs(DB_DIR, exist_ok=True)
-os.makedirs(RAG_DB,exist_ok=True)
+os.makedirs(MEMORY_DIR, exist_ok=True)
 
-# 外部插件包
-EXTERNAL_MCP_SERVERS = {
-    "filesystem": {
-        "command": "npx.cmd",
-        "args": ["-y", "@modelcontextprotocol/server-filesystem", WORKSPACE_DIR],
-        "transport": "stdio",
-    },
-}
+os.makedirs(MEM_RESOURCES_DIR, exist_ok=True)
+
+os.makedirs(MEM_USER_DIR, exist_ok=True)
+
+os.makedirs(MEM_AGENT_SKILLS, exist_ok=True)
+os.makedirs(MEM_AGENT_MEMS, exist_ok=True)
+
+os.makedirs(MEM_DAILY_LOGS, exist_ok=True)
 
 
 # 黑名单
@@ -52,22 +56,20 @@ WORK_SPACE = {
 
 # 白名单
 ALLOWED_COMMANDS = [
-    "dir", "ls", "echo", "type", "cat", "ping", "ipconfig", "systeminfo", "python",
-    "mkdir", "touch", "copy", "move", "cd" , "start",
+    "python", "dir", "ls", "start", "echo", "type",
+    "cat", "mkdir", "copy", "move",
 ]
 
 # 禁止读写的文件或目录
-PROTECTED_NAMES = ["core", "app.py", "graph.py", "config.py", "mcp_client.py"]
+PROTECTED_NAMES = ["core", "app.py", "graph.py", "config.py", "mcp_servers"]
+
+TIME_LIMIT=30
+
 
 # 用于测试路径是否正确的函数
 def test():
     print("BASE_DIR:", BASE_DIR)
     print("CORE_DIR:",CORE_DIR)
-    print("MCP_SERVER_DIR:",MCP_SERVER_DIR)
-    print("SKILLS_DIR:", SKILLS_DIR)
-    print("DB_DIR:",DB_DIR)
-    print("MEMORY_BASE_DIR:",MEMORY_BASE_DIR)
-    print("RAG_DB_PATH:", RAG_DB)
 
 if __name__ == '__main__':
     test()
