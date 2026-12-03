@@ -50,7 +50,7 @@ def get_custom_tools():
             return _exec
 
         lc_tools.append(StructuredTool.from_function(
-            coroutine=create_exec_func(t["name"]), # 🌟 使用 coroutine 参数
+            coroutine=create_exec_func(t["name"]),
             name=t["name"],
             description=t["description"],
             args_schema=ArgsSchema
