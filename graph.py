@@ -123,37 +123,49 @@ def should_continue(state: AgentState):
     last_msg = messages[-1]
     current_steps = state.get("steps", 0)
 
+    # 1. 步数硬限制（防死循环兜底）
     if current_steps > 15:
         print("⚠️ [系统] 触发最大步数限制，强制停止。")
         return "end"
 
+    # 2. 如果有工具调用请求
     if getattr(last_msg, "tool_calls", []):
-        # 定义高危工具
-        DANGEROUS_TOOLS = ["run_shell", "mcp_install_plugin"]
+        DANGEROUS_TOOLS = ["run_shell", "mcp_install_plugin", "python_execute"]
 
-        if len(messages) >= 6:
-            # 假设每一轮工具调用占用 2-3 个节点
-            prev_tool_call_msg = messages[-3]
-            if isinstance(prev_tool_call_msg, AIMessage) and getattr(prev_tool_call_msg, "tool_calls", None):
-                # 比较两轮的 tool_calls 参数是否完全一致
-                curr_calls = [(tc["name"], str(tc["args"])) for tc in last_msg.tool_calls]
-                prev_calls = [(tc["name"], str(tc["args"])) for tc in prev_tool_call_msg.tool_calls]
+        # 3. 防复读机：全局往前找最近一次工具调用，比对是否完全一样
+        if len(messages) >= 3:
+            prev_tool_call_msg = None
+            for msg in reversed(messages[:-1]):
+                if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
+                    prev_tool_call_msg = msg
+                    break
+
+            if prev_tool_call_msg:
+                # 排序后比对，防止工具调用的顺序不同导致误判
+                curr_calls = sorted([(tc["name"], str(tc["args"])) for tc in last_msg.tool_calls])
+                prev_calls = sorted([(tc["name"], str(tc["args"])) for tc in prev_tool_call_msg.tool_calls])
 
                 if curr_calls == prev_calls:
                     print("⚠️ [系统] 检测到重复调用相同的工具和参数，触发防死循环拦截！")
                     return "end"
 
-        for tc in last_msg.tool_calls:
-            if tc["name"] == "finish_task":
-                return "end"
-            # 如果命中高危工具，去审批节点
-            if tc["name"] in DANGEROUS_TOOLS:
-                return "need_approval"
+        # 4. 判断是否需要审批或结束（优先级：高危 > 结束 > 继续）
+        has_dangerous = any(tc["name"] in DANGEROUS_TOOLS for tc in last_msg.tool_calls)
+        has_finish = any(tc["name"] == "finish_task" for tc in last_msg.tool_calls)
+
+        if has_dangerous:
+            return "need_approval"
+        if has_finish:
+            return "end"
 
         return "continue"
-    if last_msg.content and not getattr(last_msg, "tool_calls", None):
+
+    # 5. 如果模型没有调工具，直接输出了文本，直接结束
+    if last_msg.content:
         return "end"
 
+    # 6. 兜底（比如空回复）
+    print("⚠️ [系统] 模型既没有调用工具，也没有输出文本，强制结束。")
     return "end"
 
 

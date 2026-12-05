@@ -150,13 +150,16 @@ def run_shell(command: str, is_background: bool = False) -> str:
     if not command:
         return "❌ [沙箱拦截] 命令为空。"
 
+    base_cmd = command.split()[0].lower()
+    if base_cmd in ["python", "python3", "py", "pip", "pip3"]:
+        return "❌ [沙箱拦截] 请勿使用 run_shell 执行 Python 命令。如需运行代码，请调用 `python_execute` 工具。"
+
     # 1. 黑名单拦截
     for pattern in DANGEROUS_PATTERNS:
         if re.search(pattern, command, re.IGNORECASE):
             return f"❌ [沙箱拦截] 包含高危操作（{pattern}），拒绝执行。"
 
     # 2. 白名单校验
-    base_cmd = command.split()[0].lower()
     if base_cmd not in ALLOWED_COMMANDS:
         return f"❌ [沙箱拦截] 命令（{base_cmd}）不在白名单中，拒绝执行。"
 
@@ -203,6 +206,58 @@ def run_shell(command: str, is_background: bool = False) -> str:
         return f"❌ [沙箱拦截] 命令执行超时（超过 {TIME_LIMIT} 秒），已被强制终止。如果这是个常驻服务，请设置 is_background=True。"
     except Exception as e:
         return f"❌ 命令执行失败: {e}"
+
+
+def python_execute(code: str) -> str:
+    """
+    直接在沙箱环境中执行一段 Python 代码，并返回运行结果。
+    这比使用 run_shell 更强大，可以直接处理文件、网络、数据分析。
+
+    :param code: 要执行的 Python 代码字符串
+    """
+    forbidden_keywords = [
+        "os.system", "subprocess", "shutil.rmtree",
+        "eval(", "exec(", "__import__", "ctypes",
+        "importlib", "multiprocessing", "sys.setrecursionlimit"
+    ]
+    for keyword in forbidden_keywords:
+        if keyword in code:
+            return f"❌ [沙箱拦截] 检测到高危代码片段（{keyword}），为保护系统安全，拒绝执行。"
+    import tempfile
+    temp_path = None
+    try:
+        # 将代码写入一个临时文件
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False, encoding='utf-8') as f:
+            f.write(code)
+            temp_path = f.name
+
+        # 执行这个临时文件
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        result = subprocess.run(
+            [sys.executable, temp_path],
+            cwd=WORKSPACE_DIR,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=TIME_LIMIT,
+            env=env
+        )
+
+        os.remove(temp_path)  # 清理
+
+        if result.returncode != 0:
+            return f"⚠️ Python 执行报错:\n{result.stderr}"
+        return f"✅ 执行成功:\n{result.stdout}" if result.stdout else "✅ 执行成功（无输出）"
+    except Exception as e:
+        return f"❌ 执行失败: {e}"
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
 
 
 # ==========================================

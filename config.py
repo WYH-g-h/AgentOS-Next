@@ -7,7 +7,11 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 # 定义工作区
-WORKSPACE_DIR = os.path.join(BASE_DIR, "workspace")
+WORKSPACE_DIR = os.environ.get(
+    "AGENT_WORKSPACE_DIR",
+    os.path.join(BASE_DIR, "workspace")
+)
+WORKSPACE_DIR = os.path.abspath(WORKSPACE_DIR)
 os.makedirs(WORKSPACE_DIR, exist_ok=True)
 
 # 定义记忆文件夹
@@ -21,8 +25,7 @@ MEM_AGENT_SKILLS = os.path.join(MEM_AGENT_DIR, "skills")    # agent 技能
 MEM_AGENT_MEMS = os.path.join(MEM_AGENT_DIR, "memories")    # agent 事实
 MEM_AGENT_LESSONS=os.path.join(MEM_AGENT_DIR,"lessons")     # agent 经验
 MCP_REGISTRY_FILE = os.path.join(MEMORY_DIR, "mcp_registry.json")   # 外部mcp注册表
-
-OUTPUTS_DIR = os.path.join(WORKSPACE_DIR, "outputs")    # 产出
+OUTPUTS_DIR = os.path.join(WORKSPACE_DIR, "outputs")        # 产出
 
 # 禁止读写的文件或目录
 PROTECTED_NAMES = ["core", "app.py", "graph.py", "config.py", "mcp_servers"]
@@ -41,9 +44,9 @@ DANGEROUS_PATTERNS = [
 ]
 # 命令白名单
 ALLOWED_COMMANDS = [
-    "python", "dir", "ls", "start",
-    "echo", "type","cat", "mkdir",
-    "copy", "move",
+    "dir", "ls", "start", "echo", "type",
+    "cat", "mkdir", "copy", "move",
+    "git", "npm", "node" ,"curl", "tar", "unzip",
 ]
 
 # 工具运行时上限
@@ -86,8 +89,10 @@ PROMPTS = {
 """
 }
 
-IS_CLOUD = False
-#IS_CLOUD = os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
+# 兼容本地和云端
+# 开关
+#IS_CLOUD = False
+IS_CLOUD = os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
 
 # 模式强度配置字典
 MODE_CONFIG = {

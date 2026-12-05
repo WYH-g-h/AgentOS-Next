@@ -1,8 +1,10 @@
 import os
 import json
 import uuid
+import shutil
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
 from config import (
+    BASE_DIR,
     MEMORY_DIR,
     MEM_USER_DIR,
     MEM_DAILY_LOGS,
@@ -22,10 +24,9 @@ class MemoryManager:
         self.sessions_dir = os.path.join(MEMORY_DIR, "sessions")
         self.traces_dir = os.path.join(MEMORY_DIR, "traces")
 
-        # 接管基建工作：统一在这里建目录
         self._init_directories()
-        # 接管防呆工作：建初始空文件
         self._init_basic_files()
+        self._sync_seed_skills()
 
     def _init_directories(self):
         """建全所有记忆文件夹（取代了 config.py 里的 os.makedirs）"""
@@ -75,6 +76,29 @@ class MemoryManager:
                 os.makedirs(os.path.dirname(filepath), exist_ok=True)
                 with open(filepath, 'w', encoding='utf-8') as f:
                     f.write(default_content)
+
+    def _sync_seed_skills(self):
+        """将代码库根目录的种子技能库，同步到工作区"""
+        # 源路径：项目根目录下的 skills/
+        seed_dir = os.path.join(BASE_DIR, "skills")
+        # 目标路径：工作区下的 memory/agent/skills/
+        target_dir = MEM_AGENT_SKILLS
+
+        if not os.path.exists(seed_dir):
+            return
+
+        # 遍历种子库里的每个技能文件夹
+        for skill_name in os.listdir(seed_dir):
+            src_skill = os.path.join(seed_dir, skill_name)
+            dst_skill = os.path.join(target_dir, skill_name)
+
+            # 如果源是目录，且工作区里还没有这个技能，才执行复制
+            if os.path.isdir(src_skill) and not os.path.exists(dst_skill):
+                try:
+                    shutil.copytree(src_skill, dst_skill)
+                    print(f"  -> 🌱 [记忆库] 已自动注入种子技能: {skill_name}")
+                except Exception as e:
+                    print(f"  -> ⚠️ [记忆库] 注入种子技能 {skill_name} 失败: {e}")
 
     # ==========================================
     # 会话管理 (Session Management)
