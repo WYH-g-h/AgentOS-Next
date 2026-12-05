@@ -1,7 +1,6 @@
 import json
 from config import WORKSPACE_DIR
 import os
-import sys
 
 MCP_REGISTRY_FILE = os.path.join(WORKSPACE_DIR, "mcp_registry.json")
 

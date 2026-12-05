@@ -3,9 +3,6 @@ import json
 import importlib
 import pkgutil
 import inspect
-import os
-
-from config import BASE_DIR
 
 # 全局注册表
 ALL_TOOLS_REGISTRY = {}

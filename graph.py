@@ -1,19 +1,16 @@
-import json
 import os
-import asyncio
-import uuid
 from typing import Annotated, TypedDict
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage, AIMessage
+from langchain_core.messages import ToolMessage, AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 
 from core.mcp.mcp_host import get_all_active_tools
 from core.context_manager import context_mgr
-from config import IS_CLOUD
+from config import IS_CLOUD,AGENT_CONF
 
 
 # ==========================================
@@ -21,7 +18,6 @@ from config import IS_CLOUD
 # ==========================================
 class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
-    final_messages: list  # 大管家打包好的上下文
     steps: int  # 防死循环计数器
 
 
@@ -66,7 +62,10 @@ async def agent_node(state: AgentState):
     else:
         print(f"  -> 💬 决定直接回答。")
 
-    return {"messages": [response]}
+    return {
+        "messages": [response],
+        "steps": state.get("steps", 0) + 1
+    }
 
 
 async def tools_node(state: AgentState):
@@ -77,8 +76,14 @@ async def tools_node(state: AgentState):
     active_tools = get_all_active_tools()
     tool_map = {t.name: t for t in active_tools}
 
+    max_tools = AGENT_CONF["max_tools_per_turn"]
+    output_limit = AGENT_CONF["tool_output_limit"]
+
+    actual_tool_calls = last_msg.tool_calls[:max_tools]
+    dropped_tool_calls = last_msg.tool_calls[max_tools:]
+
     # 顺序遍历，严格对齐
-    for tool_call in last_msg.tool_calls:
+    for tool_call in actual_tool_calls:
         tool_name = tool_call["name"]
         tool_id = tool_call["id"]
 
@@ -86,6 +91,9 @@ async def tools_node(state: AgentState):
             tool = tool_map[tool_name]
             try:
                 result = await tool.ainvoke(tool_call["args"])
+                # 拦截超长工具输出，防止单次工具结果撑爆上下文
+                if len(str(result)) > output_limit:
+                    result = str(result)[:output_limit] + "\n\n...[工具输出过长，已强制截断]..."
             except Exception as e:
                 result = f"[工具执行失败] {e}"
 
@@ -93,6 +101,14 @@ async def tools_node(state: AgentState):
 
         else:
             outputs.append(ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id))
+
+    if dropped_tool_calls:
+        print(f"  -> ⚠️ [系统] 拦截了 {len(dropped_tool_calls)} 个调用。")
+        for tc in dropped_tool_calls:
+            outputs.append(ToolMessage(
+                content="⚠️ [系统强制拦截] 由于单轮工具调用过多，此工具未执行。请重新规划并精简你的步骤。",
+                tool_call_id=tc["id"]
+            ))
 
     return {"messages": outputs}
 
@@ -103,14 +119,29 @@ def approval_node(state: AgentState):
 
 
 def should_continue(state: AgentState):
-    last_msg = state["messages"][-1]
+    messages = state["messages"]
+    last_msg = messages[-1]
+    current_steps = state.get("steps", 0)
 
-    if state.get("steps", 0) > 15:
+    if current_steps > 15:
+        print("⚠️ [系统] 触发最大步数限制，强制停止。")
         return "end"
 
     if getattr(last_msg, "tool_calls", []):
         # 定义高危工具
         DANGEROUS_TOOLS = ["run_shell", "mcp_install_plugin"]
+
+        if len(messages) >= 6:
+            # 假设每一轮工具调用占用 2-3 个节点
+            prev_tool_call_msg = messages[-3]
+            if isinstance(prev_tool_call_msg, AIMessage) and getattr(prev_tool_call_msg, "tool_calls", None):
+                # 比较两轮的 tool_calls 参数是否完全一致
+                curr_calls = [(tc["name"], str(tc["args"])) for tc in last_msg.tool_calls]
+                prev_calls = [(tc["name"], str(tc["args"])) for tc in prev_tool_call_msg.tool_calls]
+
+                if curr_calls == prev_calls:
+                    print("⚠️ [系统] 检测到重复调用相同的工具和参数，触发防死循环拦截！")
+                    return "end"
 
         for tc in last_msg.tool_calls:
             if tc["name"] == "finish_task":

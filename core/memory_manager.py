@@ -1,10 +1,8 @@
 import os
 import json
 import uuid
-import datetime
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
 from config import (
-    BASE_DIR,
     MEMORY_DIR,
     MEM_USER_DIR,
     MEM_DAILY_LOGS,
@@ -13,7 +11,8 @@ from config import (
     MEM_AGENT_SKILLS,
     MEM_AGENT_MEMS,
     MEM_AGENT_LESSONS,
-    OUTPUTS_DIR
+    OUTPUTS_DIR,
+    MCP_REGISTRY_FILE
 )
 
 
@@ -38,25 +37,48 @@ class MemoryManager:
             MEM_AGENT_DIR,
             MEM_AGENT_SKILLS,MEM_AGENT_MEMS,MEM_AGENT_LESSONS,
             self.sessions_dir,self.traces_dir,
-            OUTPUTS_DIR
+            MCP_REGISTRY_FILE,
+            OUTPUTS_DIR,
         ]
         for d in dirs:
             os.makedirs(d, exist_ok=True)
 
     def _init_basic_files(self):
-        """物理兜底：只建默认的数据文件"""
+        """物理兜底：只建默认的数据文件（如果不存在才创建，绝不覆盖已有内容）"""
         files_to_init = {
             os.path.join(MEM_USER_DIR, "profile.md"): "# 👤 用户画像\n\n- 暂无记录。\n",
-            os.path.join(MEM_USER_DIR, "preferences.md"): "# 🎯 用户偏好\n\n- 暂无记录。\n"
+            os.path.join(MEM_USER_DIR, "preferences.md"): "# 🎯 用户偏好\n\n- 暂无记录。\n",
+            os.path.join(MEMORY_DIR, "index.md"): """# 🧠 记忆库总索引 (Memory Master Index)
+
+## 1. 用户画像与偏好 (user/)
+- 包含：`user/profile.md` (基本信息), `user/preferences.md` (沟通偏好)。
+
+## 2. Agent 自身经验 (agent/)
+- 包含：`agent/skills/` (技能库), `agent/lessons/` (经验教训), `agent/memories/` (长期事实与长任务进度)。
+
+## 3. 外部知识与资源 (resources/)
+- 当前资源子索引：请查阅 `resources/index.md`。
+
+## 4. 每日日志 (daily_logs/)
+- 按 YYYY-MM-DD.md 格式存放。
+
+（提示：为保持上下文精简，此处仅为顶层导航。若需查找具体文件，请先查看子目录下的 index.md）
+""",
+            # 🌟 分区子索引
+            os.path.join(MEM_RESOURCES_DIR, "index.md"): "# 📂 外部资源索引\n\n- 暂无资料。\n",
+            os.path.join(MEM_AGENT_MEMS, "index.md"): "# 🧠 长期事实索引\n\n- 暂无记录。\n",
+            os.path.join(MEM_AGENT_LESSONS, "index.md"): "# 💡 经验教训索引\n\n- 暂无记录。\n"
         }
+
         for filepath, default_content in files_to_init.items():
             if not os.path.exists(filepath):
+                os.makedirs(os.path.dirname(filepath), exist_ok=True)
                 with open(filepath, 'w', encoding='utf-8') as f:
                     f.write(default_content)
 
-        # ==========================================
-        # 会话管理 (Session Management)
-        # ==========================================
+    # ==========================================
+    # 会话管理 (Session Management)
+    # ==========================================
     def list_sessions(self) -> list:
         """获取所有会话列表，按修改时间倒序"""
         sessions = []

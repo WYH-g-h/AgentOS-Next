@@ -1,6 +1,6 @@
 import os
 import yaml
-from config import BASE_DIR,MEM_AGENT_SKILLS,PROMPTS
+from config import MEM_AGENT_SKILLS,PROMPTS
 
 
 class SkillRouter:
@@ -39,7 +39,7 @@ class SkillRouter:
         if not self.skills_meta:
             return ""
 
-        prompt = PROMPTS.get('skill_prompt')
+        prompt = PROMPTS['skill_prompt']
         for s in self.skills_meta:
             desc_text = s.get("description") or s.get("desc") or "无描述"
             prompt += f"- {s['name']}: {desc_text}\n"

@@ -3,11 +3,7 @@ import sys
 import subprocess
 import webbrowser
 import re
-from config import BASE_DIR, WORK_SPACE, DANGEROUS_PATTERNS, ALLOWED_COMMANDS, TIME_LIMIT
-
-# 获取绝对的工作区路径
-SAFE_WORKSPACE = os.path.abspath(WORK_SPACE["read_limit"])
-os.makedirs(SAFE_WORKSPACE, exist_ok=True)
+from config import WORKSPACE_DIR, DANGEROUS_PATTERNS, ALLOWED_COMMANDS, TIME_LIMIT
 
 
 def _safe_join(base: str, target: str) -> str:
@@ -53,11 +49,7 @@ def fs_read(filepath: str) -> str:
     :param filepath: 相对工作区的文件路径，例如 'test.py' 或 'index.html'
     """
     filepath = _clean_path(filepath)
-    # 兼容 skills 目录（允许读取技能配置）
-    if filepath.startswith("skills/"):
-        target_path = os.path.join(BASE_DIR, filepath)
-    else:
-        target_path = _safe_join(SAFE_WORKSPACE, filepath)
+    target_path = _safe_join(WORKSPACE_DIR, filepath)
 
     if not target_path or not os.path.exists(target_path):
         return f"❌ 文件不存在或访问越界: {filepath}"
@@ -81,7 +73,7 @@ def fs_write(filepath: str, content: str) -> str:
     :param content: 要写入的文本内容
     """
     filepath = _clean_path(filepath)
-    target_path = _safe_join(SAFE_WORKSPACE, filepath)
+    target_path = _safe_join(WORKSPACE_DIR, filepath)
     if not target_path:
         return "❌ 拒绝访问：不能写入工作区以外的文件。"
 
@@ -102,13 +94,13 @@ def fs_append(filepath: str, content: str) -> str:
     :param content: 要追加的文本内容
     """
     filepath = _clean_path(filepath)
-    target_path = _safe_join(SAFE_WORKSPACE, filepath)
+    target_path = _safe_join(WORKSPACE_DIR, filepath)
     if not target_path:
         return "❌ 拒绝访问：不能写入工作区以外的文件。"
     try:
         os.makedirs(os.path.dirname(target_path), exist_ok=True)
         with open(target_path, 'a', encoding='utf-8') as f:
-            f.write(content + "\n")
+            f.write(content if content.endswith("\n") else content + "\n")
         return f"✅ 内容已成功追加到: workspace/{filepath}"
     except Exception as e:
         return f"❌ 追加失败: {e}"
@@ -122,7 +114,7 @@ def fs_list(dir_path: str = "") -> str:
     """
     if dir_path.strip() in [".", "/", "\\", "./"]:
         dir_path = ""
-    target_path = _safe_join(SAFE_WORKSPACE, dir_path)
+    target_path = _safe_join(WORKSPACE_DIR, dir_path)
     if not target_path or not os.path.exists(target_path):
         return f"❌ 目录不存在或访问越界: {dir_path}"
 
@@ -168,7 +160,7 @@ def run_shell(command: str, is_background: bool = False) -> str:
     if base_cmd not in ALLOWED_COMMANDS:
         return f"❌ [沙箱拦截] 命令（{base_cmd}）不在白名单中，拒绝执行。"
 
-    safe_cwd = WORK_SPACE["read_limit"]
+    safe_cwd = WORKSPACE_DIR
 
     # 3. 如果是 HTML 文件，直接调起系统默认浏览器
     if command.lower().startswith("start ") and (".html" in command or ".htm" in command):
@@ -191,10 +183,12 @@ def run_shell(command: str, is_background: bool = False) -> str:
     # 5. 同步阻塞执行（等待结果）
     try:
         print(f"  -> [沙箱执行] 执行命令并等待结果: {command}", file=sys.stderr)
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
         result = subprocess.run(
             command, shell=True, cwd=safe_cwd,
-            capture_output=True, text=True, encoding='gbk', errors='ignore',
-            timeout=TIME_LIMIT
+            capture_output=True, text=True, encoding='utf-8', errors='replace',  # 换成 utf-8 和 replace
+            timeout=TIME_LIMIT, env=env
         )
 
         output = result.stdout.strip()

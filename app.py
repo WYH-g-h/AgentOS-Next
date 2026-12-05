@@ -1,11 +1,10 @@
 import streamlit as st
-import os
 import asyncio
 import nest_asyncio
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from graph import app as agent_app
 from core.memory_manager import memory_mgr
-import uuid
+from config import AGENT_CONF
 
 nest_asyncio.apply()
 
@@ -32,7 +31,7 @@ def build_config():
     """每次要用时现构造，保证 thread_id 和当前 session_id 一致"""
     return {
         "configurable": {"thread_id": st.session_state.session_id},
-        "recursion_limit": 60,
+        "recursion_limit": AGENT_CONF["recursion_limit"],
     }
 
 config = build_config()

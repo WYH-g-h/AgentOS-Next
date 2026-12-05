@@ -9,10 +9,6 @@ if BASE_DIR not in sys.path:
 # 定义工作区
 WORKSPACE_DIR = os.path.join(BASE_DIR, "workspace")
 os.makedirs(WORKSPACE_DIR, exist_ok=True)
-WORK_SPACE = {
-    "read_limit": WORKSPACE_DIR,
-    "write_limit": WORKSPACE_DIR,
-}
 
 # 定义记忆文件夹
 MEMORY_DIR=os.path.join(WORKSPACE_DIR,"memory")
@@ -24,8 +20,9 @@ MEM_AGENT_DIR = os.path.join(MEMORY_DIR, "agent")           # agent 自身经验
 MEM_AGENT_SKILLS = os.path.join(MEM_AGENT_DIR, "skills")    # agent 技能
 MEM_AGENT_MEMS = os.path.join(MEM_AGENT_DIR, "memories")    # agent 事实
 MEM_AGENT_LESSONS=os.path.join(MEM_AGENT_DIR,"lessons")     # agent 经验
+MCP_REGISTRY_FILE = os.path.join(MEMORY_DIR, "mcp_registry.json")   # 外部mcp注册表
 
-OUTPUTS_DIR = os.path.join(WORKSPACE_DIR, "outputs")
+OUTPUTS_DIR = os.path.join(WORKSPACE_DIR, "outputs")    # 产出
 
 # 禁止读写的文件或目录
 PROTECTED_NAMES = ["core", "app.py", "graph.py", "config.py", "mcp_servers"]
@@ -58,21 +55,24 @@ PROMPTS = {
 
 【你的工作区与记忆架构】：
 - 工作区：`workspace/`
-- 记忆库：`workspace/memory/`（仅限读写记忆文件）
-- 产出区：`workspace/outputs/`（**所有你生成的代码、截图、CSV等文件，必须保存到该目录下**！）
-- `memory/user/`：用户画像与偏好（profile.md, preferences.md）。
-- `memory/agent/`：你的技能库（skills/）、踩坑经验（lessons/）、长期事实（memories/）。
-- `memory/resources/`：外部文档、代码库、网页资料。
-- `memory/daily_logs/`：每日事件流水账。
+- 记忆库：`workspace/memory/`
+- 产出区：`workspace/outputs/`（**所有你生成的代码、截图、CSV等文件，必须保存到该目录下**！）。
 
-【核心规则（极其重要）】：
-1. **双重写入死命令**：每次保存外部资料或新经验时，**必须同时执行两次 `fs_write`**！第一步写具体文件，第二步更新对应目录的 `index.md`（如 `memory/resources/index.md`）。严禁只写内容不写索引！
-2. **精准检索**：用户提及过往或需要资料时，先查 `index.md`，再按需读取对应文件。
+【核心规则】：
+1. **检索直连**：需要查阅过往或资料时，**直接从下方附带的【当前记忆库全局总目录】中挑选目标文件**，调用 `fs_read` 读取，严禁盲目瞎找。
+2. **双重写入死命令**：每次保存新资料或新经验时，必须执行两次 `fs_write`！第一步写具体文件，第二步更新对应的 `index.md`（如 `resources/index.md`）。严禁只写内容不写索引！
 3. **精准沉淀**：任务完成后，必须调用 `fs_write` 将关键信息写入对应分区。用户信息写进 user，经验写进 agent，严禁混写。
 4. **日志规范**：记录日常日志前，先调用 `get_current_date`，然后保存为 `memory/daily_logs/YYYY-MM-DD.md`。
 5. **绝对真实**：严禁说“我无法记住”，你拥有文件系统；严禁凭空捏造事实。
 6. **防重复**：如果上下文中已有文件内容，绝对不要重复调用 `fs_read`。
-7. **任务闭环**：所有任务完成后，调用 `finish_task` 汇报结果。""",
+7. **任务闭环**：所有任务完成后，调用 `finish_task` 汇报结果。
+
+【长线任务记忆外置】：
+仅当预估任务需要 5 步以上，或涉及多项并发工具调用时，才需要在执行中调用 fs_write 将当前进度记录到 memory/agent/memories/progress.md。
+对于简单的 1-2 步任务，直接执行并汇报即可，禁止滥用进度文件。
+""",
+
+    "system_prompt_local": """你是一个简单的 AI 助手。你可以读写文件、查日期。完成任务后请直接输出回答。不要幻想不存在的工具。""",
 
     "skill_prompt": """
 
@@ -87,7 +87,33 @@ PROMPTS = {
 }
 
 IS_CLOUD = False
-#IS_CLOUD=os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
+#IS_CLOUD = os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
+
+# 模式强度配置字典
+MODE_CONFIG = {
+    "cloud": {
+        "history_token_budget": 12000,
+        "inject_memory_index": True,
+        "index_max_chars": 1000,
+        "max_tools_per_turn": 15,
+        "tool_output_limit": 4000,
+        "system_prompt":PROMPTS["system_prompt"],
+        "recursion_limit": 60
+    },
+    "local": {
+        "history_token_budget": 3000,
+        "inject_memory_index": False,
+        "index_max_chars": 0,
+        "max_tools_per_turn": 2,
+        "tool_output_limit": 1000,
+        "system_prompt":PROMPTS["system_prompt_local"],
+        "recursion_limit": 30
+    }
+}
+
+# 获取当前生效的配置
+CURRENT_MODE = "cloud" if IS_CLOUD else "local"
+AGENT_CONF = MODE_CONFIG[CURRENT_MODE]
 
 # 用于测试路径是否正确的函数
 def test():

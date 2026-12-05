@@ -3,14 +3,14 @@ from langchain_core.tools import StructuredTool
 import asyncio
 import os
 import json
-from config import BASE_DIR,WORKSPACE_DIR
+from config import MCP_REGISTRY_FILE,IS_CLOUD
 
 #双client
 from core.mcp.mcp_client import mcp_client_instance
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
 _standard_tools_cache = None
-MCP_REGISTRY_FILE = os.path.join(WORKSPACE_DIR, "mcp_registry.json")
+
 
 def send_mcp_request(req_dict):
     return mcp_client_instance.send_request(req_dict)
@@ -118,5 +118,12 @@ def get_all_active_tools(user_query: str = ""):
     active_tools = custom_tools + valid_standard_tools
     print(
         f"  -> [MCP Host] 本轮共装载了 {len(active_tools)} 个工具（本地 {len(custom_tools)} + 外部 {len(valid_standard_tools)}）")
+
+    if not IS_CLOUD:
+        blocked_for_local = ["mcp_install_plugin", "mcp_list_plugins", "run_shell"]
+        # 甚至你可以只给它留 fs_read, fs_write, fs_list, get_current_date
+        custom_tools = [t for t in custom_tools if t.name not in blocked_for_local]
+        # 直接返回，不加载外部 MCP
+        return custom_tools
 
     return active_tools
