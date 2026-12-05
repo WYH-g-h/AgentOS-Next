@@ -1,10 +1,12 @@
 import os
 import sys
 
+
 # 定位当前文件所在文件夹，并以该文件夹为坐标原点
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
+
 
 # 定义工作区
 WORKSPACE_DIR = os.environ.get(
@@ -13,6 +15,7 @@ WORKSPACE_DIR = os.environ.get(
 )
 WORKSPACE_DIR = os.path.abspath(WORKSPACE_DIR)
 os.makedirs(WORKSPACE_DIR, exist_ok=True)
+
 
 # 定义记忆文件夹
 MEMORY_DIR=os.path.join(WORKSPACE_DIR,"memory")
@@ -27,8 +30,10 @@ MEM_AGENT_LESSONS=os.path.join(MEM_AGENT_DIR,"lessons")     # agent 经验
 MCP_REGISTRY_FILE = os.path.join(MEMORY_DIR, "mcp_registry.json")   # 外部mcp注册表
 OUTPUTS_DIR = os.path.join(WORKSPACE_DIR, "outputs")        # 产出
 
+
 # 禁止读写的文件或目录
 PROTECTED_NAMES = ["core", "app.py", "graph.py", "config.py", "mcp_servers"]
+
 
 # 命令黑名单
 DANGEROUS_PATTERNS = [
@@ -49,8 +54,30 @@ ALLOWED_COMMANDS = [
     "git", "npm", "node" ,"curl", "tar", "unzip",
 ]
 
+
+# API 安全白名单
+ALLOWED_DOMAINS=[
+        "api.github.com",
+        "api.weather.com",
+        "api.openai.com",
+        "restapi.amap.com",
+        "api.tencentcloudapi.com",
+]
+
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
+WEATHER_API_KEY = os.getenv("WEATHER_API_KEY", "")
+# 安全凭证映射表：按域名隔离，不在提示词中暴露
+API_CREDENTIALS = {}
+# 只有当系统里确实配置了该环境变量时，才把它加入映射表
+if GITHUB_TOKEN:
+    API_CREDENTIALS["api.github.com"] = {"Authorization": f"Bearer {GITHUB_TOKEN}"}
+if WEATHER_API_KEY:
+    API_CREDENTIALS["api.weather.com"] = {"X-API-KEY": WEATHER_API_KEY}
+
+
 # 工具运行时上限
 TIME_LIMIT=30
+
 
 # 提示词
 PROMPTS = {
@@ -89,6 +116,7 @@ PROMPTS = {
 """
 }
 
+
 # 兼容本地和云端
 # 开关
 #IS_CLOUD = False
@@ -119,6 +147,9 @@ MODE_CONFIG = {
 # 获取当前生效的配置
 CURRENT_MODE = "cloud" if IS_CLOUD else "local"
 AGENT_CONF = MODE_CONFIG[CURRENT_MODE]
+
+
+
 
 # 用于测试路径是否正确的函数
 def test():

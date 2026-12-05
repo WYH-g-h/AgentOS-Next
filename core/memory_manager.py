@@ -24,9 +24,9 @@ class MemoryManager:
         self.sessions_dir = os.path.join(MEMORY_DIR, "sessions")
         self.traces_dir = os.path.join(MEMORY_DIR, "traces")
 
-        self._init_directories()
-        self._init_basic_files()
-        self._sync_seed_skills()
+        self._init_directories()    # 建目录
+        self._init_basic_files()    # 初始化索引
+        self._sync_seed_skills()    # 元技能注入
 
     def _init_directories(self):
         """建全所有记忆文件夹（取代了 config.py 里的 os.makedirs）"""

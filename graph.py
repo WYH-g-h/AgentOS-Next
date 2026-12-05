@@ -130,7 +130,11 @@ def should_continue(state: AgentState):
 
     # 2. 如果有工具调用请求
     if getattr(last_msg, "tool_calls", []):
-        DANGEROUS_TOOLS = ["run_shell", "mcp_install_plugin", "python_execute"]
+        DANGEROUS_TOOLS = ["run_shell",
+                           "mcp_install_plugin",
+                           "python_execute",
+                            "call_api",
+                            ]
 
         # 3. 防复读机：全局往前找最近一次工具调用，比对是否完全一样
         if len(messages) >= 3:

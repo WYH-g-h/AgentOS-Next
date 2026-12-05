@@ -260,6 +260,84 @@ def python_execute(code: str) -> str:
                 pass
 
 
+import json
+import urllib.request
+import urllib.parse
+import ssl
+from config import ALLOWED_DOMAINS,API_CREDENTIALS
+
+
+def call_api(url: str, method: str = "GET", headers_json: str = "{}", body_json: str = "{}") -> str:
+    """
+    【通用 API 调用工具】用于调用任何 RESTful 接口获取外部数据。
+    当你需要查询天气、搜索 GitHub 代码、获取公开数据，且没有专用工具时，调用此工具。
+
+    :param url: 完整的 API 地址，例如 'https://api.github.com/users/octocat'
+    :param method: HTTP 方法，'GET', 'POST', 'PUT', 'DELETE' 之一。
+    :param headers_json: 请求头（JSON 字符串），例如 '{"Authorization": "Bearer xxx"}'
+    :param body_json: 请求体（JSON 字符串），仅 POST/PUT 有效，例如 '{"key": "value"}'
+    """
+    # 1. 安全白名单
+    allowed_domains = ALLOWED_DOMAINS
+
+    try:
+        # 解析域名进行安全校验
+        parsed_url = urllib.parse.urlparse(url)
+        domain = parsed_url.netloc
+
+        # 如果是内网 IP 或 localhost，直接拦截（防 SSRF 攻击）
+        if "localhost" in domain or "127.0.0.1" in domain or domain.startswith("192.168."):
+            return "❌ [沙箱拦截] 禁止访问内网或本地 API。"
+
+        if domain not in allowed_domains:
+            return f"❌ [沙箱拦截] 域名 {domain} 不在允许的 API 白名单中。"
+
+        # 2. 解析请求头和 Body
+        headers = json.loads(headers_json) if headers_json else {}
+        # 核心：检查域名，自动注入系统底层传进来的凭证
+        if domain in API_CREDENTIALS:
+            # 合并模型传的 headers 和系统保存的凭证
+            headers.update(API_CREDENTIALS[domain])
+            print(f"  -> 🔐 [安全沙箱] 已为 {domain} 自动注入 API 密钥")
+        body_data = json.loads(body_json) if body_json else {}
+
+        # 默认设置 User-Agent（很多 API 不设置会拒绝访问）
+        if "User-Agent" not in headers:
+            headers["User-Agent"] = "AgentOS/3.0"
+
+        # 3. 构造请求
+        data_bytes = None
+        if method.upper() in ["POST", "PUT", "PATCH"]:
+            data_bytes = json.dumps(body_data).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        req = urllib.request.Request(
+            url,
+            data=data_bytes,
+            headers=headers,
+            method=method.upper()
+        )
+
+        # 忽略一些证书校验（针对某些测试 API）
+        context = ssl._create_unverified_context()
+
+        # 4. 发送请求
+        with urllib.request.urlopen(req, timeout=TIME_LIMIT, context=context) as response:
+            result = response.read().decode("utf-8")
+
+            # 截断过大的响应，防止撑爆上下文
+            if len(result) > 3000:
+                result = result[:3000] + "\n\n...[API 响应过长，已截断]..."
+
+            return f"✅ API 调用成功:\n{result}"
+
+    except urllib.error.HTTPError as e:
+        error_content = e.read().decode("utf-8")
+        return f"⚠️ API 返回错误 {e.code}:\n{error_content[:1000]}"
+    except Exception as e:
+        return f"❌ API 调用失败: {e}"
+
+
 # ==========================================
 # 3. 生命周期与交互 (Lifecycle & Interaction)
 # ==========================================

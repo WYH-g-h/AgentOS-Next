@@ -9,6 +9,9 @@ from config import BASE_DIR
 
 
 env = os.environ.copy()
+sensitive_keys = ["GITHUB_TOKEN", "WEATHER_API_KEY", "DEEPSEEK_API_KEY"] # 以及所有不想让 Agent 看到的东西
+for key in sensitive_keys:
+    env.pop(key, None)
 env["PYTHONIOENCODING"] = "utf-8"
 CORE_DIR=os.path.join(BASE_DIR,'core')
 
