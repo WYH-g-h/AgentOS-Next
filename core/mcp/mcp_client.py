@@ -5,11 +5,12 @@ import sys
 import atexit
 import threading
 import concurrent.futures
-from config import BASE_DIR,CORE_DIR
+from config import BASE_DIR
 
 
 env = os.environ.copy()
 env["PYTHONIOENCODING"] = "utf-8"
+CORE_DIR=os.path.join(BASE_DIR,'core')
 
 
 class MCPClient:

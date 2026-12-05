@@ -38,7 +38,7 @@ def get_custom_tools():
 
         ArgsSchema = create_model(f"{t['name']}_args", **fields) if fields else None
 
-        # 🌟 核心改造：将执行函数改为异步
+        # 将执行函数改为异步
         def create_exec_func(tool_name):
             async def _exec(**kwargs):
                 print(f"  -> [MCP通信] 正在调用 {tool_name}，参数: {kwargs}")

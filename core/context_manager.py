@@ -1,51 +1,119 @@
 import os
 import json
 import tiktoken
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage,ToolMessage
-from config import BASE_DIR
+from langchain_core.messages import SystemMessage,HumanMessage,AIMessage,ToolMessage
+from config import BASE_DIR,PROMPTS,IS_CLOUD
 
 from core.skill_router import skill_router
 
 
 class ContextManager:
-    def __init__(self, max_recent_messages=30, max_tokens=3000):
-        self.max_recent_messages = max_recent_messages  # 限制滑动窗口大小
-        self.max_tokens = max_tokens
+    def __init__(self):
+        self.is_cloud = IS_CLOUD
+
+        # 动态分配窗口大小
+        self.max_recent_messages = 100 if self.is_cloud else 10
+        self.max_tokens = 30000 if self.is_cloud else 3000
         self.encoding = tiktoken.get_encoding('cl100k_base')
 
     def _count_tokens(self, text: str) -> int:
         return len(self.encoding.encode(str(text)))
 
-    def pack_context(self, messages: list, user_query: str,cold_tools_hint:str="",skills_prompt:str="") -> list:
-        """【大管家打包】只管组装 Prompt 和截断，不发任何网络请求"""
+    def _split_into_turns(self, messages: list) -> list:
+        """
+        把消息按"轮次"切分。一个轮次的边界是 HumanMessage。
+        同一条 AIMessage(tool_calls) 及其后续 ToolMessage、
+        以及最终的 AIMessage(纯文本) 都属于同一个轮次，绝不拆散。
+        """
+        turns = []
+        current = []
+        for msg in messages:
+            if isinstance(msg, HumanMessage) and current:
+                turns.append(current)
+                current = []
+            current.append(msg)
+        if current:
+            turns.append(current)
+        return turns
 
-        # 系统提示词，把“查记忆”的责任甩给大模型
-        sys_prompt = """你是一个具备长期记忆的智能 AI 助理。你的大脑由文件系统构成，请通过读写文件来维持记忆。
+    def _is_valid_turn(self, turn: list) -> bool:
+        """
+        校验一个轮次内部工具调用链是否完整：
+        每个带 tool_calls 的 AIMessage，后面都必须有对应 tool_call_id 的 ToolMessage。
+        不完整的轮次（比如审批挂起时）不能直接发给 DeepSeek。
+        """
+        pending_ids = set()
+        for msg in turn:
+            if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
+                for tc in msg.tool_calls:
+                    pending_ids.add(tc["id"])
+            elif isinstance(msg, ToolMessage):
+                pending_ids.discard(msg.tool_call_id)
+        return len(pending_ids) == 0
 
-【你的工作区与记忆架构】：
-- 工作区：`workspace/`，记忆库位于 `workspace/memory/`。
-- `memory/user/`：存放用户画像（profile.md）、偏好（preferences.md）。
-- `memory/agent/`：存放你的技能（skills/）、踩坑经验（lessons/）。
-- `memory/resources/`：存放外部文档、代码库、网页资料。
-- `memory/daily_logs/`：存放每日事件记录。
-
-【核心规则】：
-1. **知识库维护**：保存外部资料时，写入 `memory/resources/`。必须维护 `memory/resources/index.md`，每当新增或删除文件时，更新该索引。
-2. **精准检索**：用户提及过往或需要外部资料时，先查索引，再按需读取对应文件。
-3. **精准沉淀**：任务完成后，**必须调用 `fs_write`** 将关键信息写入对应的记忆分区（用户信息写进 user，经验写进 agent）。严禁把不同维度的记忆混在一起。
-4. **日志规范**：记录日常日志前，**先调用 `get_current_date`**，然后保存为 `memory/daily_logs/YYYY-MM-DD.md`。
-5. **绝对真实**：严禁说“我无法记住”，你拥有文件系统；严禁凭空捏造事实。
-6. **防重复**：如果在上下文中已有文件内容，绝对不要重复调用 `fs_read`。
-7. **任务闭环**：所有任务完成后，调用 `finish_task` 汇报结果。
-"""
-
+    def pack_context(self, messages: list, user_query: str) -> list:
+        # 1. 系统提示词
+        sys_prompt = PROMPTS["system_prompt"]
+        skills_prompt = skill_router.get_metadata_prompt()
         if skills_prompt:
-            sys_prompt+=skills_prompt
-            print(f"  -> [大管家] 已注入 {len(skill_router.skills_meta)} 个技能元数据")
+            sys_prompt += skills_prompt
+            print(f"  -> [大管家] 已注入技能元数据")
 
         packed_messages = [SystemMessage(content=sys_prompt)]
-        recent_history = messages[-self.max_recent_messages:]
-        packed_messages.extend(recent_history)
+
+        # 2. 彻底清洗悬空的 ToolMessage（防止孤儿消息爆 400）
+        clean_history = []
+        pending_tool_ids = set()
+
+        for msg in messages[:-1]:
+            if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
+                pending_tool_ids.update(tc["id"] for tc in msg.tool_calls)
+                clean_history.append(msg)
+            elif isinstance(msg, ToolMessage):
+                if msg.tool_call_id in pending_tool_ids:
+                    pending_tool_ids.discard(msg.tool_call_id)
+                    clean_history.append(msg)
+                else:
+                    # 这个 ToolMessage 的爹被过滤了，它成了孤儿，直接干掉！
+                    pass
+            else:
+                clean_history.append(msg)
+
+        latest = messages[-1]
+
+        # 3. 按轮次切分清洗后的历史
+        turns = self._split_into_turns(clean_history)
+
+        # 4. 从最近往远挑，只保留结构完整的轮次，直到达到上限
+        selected_turns = []
+        msg_count = 1  # 算上最后的 latest
+        for turn in reversed(turns):
+            if not self._is_valid_turn(turn):
+                print(f"  -> [大管家] 跳过结构不完整的轮次（{len(turn)} 条消息）")
+                continue
+            if msg_count + len(turn) > self.max_recent_messages:
+                break
+            selected_turns.append(turn)
+            msg_count += len(turn)
+
+        selected_turns.reverse()
+
+        # 5. 拼装
+        for turn in selected_turns:
+            packed_messages.extend(turn)
+        packed_messages.append(latest)
+
+        # 6. 最终安全检查：如果最新一条 `latest` 是 ToolMessage，说明我们的图刚好停在 `tools_node` 后，还没来得及进 `agent_node`，我们强行剥离它，让 agent 重新思考
+        # 注意：因为你的 `latest` 通常是 HumanMessage，这一步其实起兜底作用。
+        while packed_messages and isinstance(packed_messages[-1], ToolMessage):
+            # 如果最后是孤立的 ToolMessage，直接丢掉，迫使 Agent 重新发起工具调用
+            packed_messages.pop()
+
+        # 7. Token 统计
+        total_text = "".join([str(getattr(m, "content", "")) for m in packed_messages])
+        current_tokens = len(self.encoding.encode(total_text))
+        print(f"  -> [大管家] 本轮打包完毕，共 {current_tokens} token（模式: {'云端' if self.is_cloud else '本地'}）")
+
         return packed_messages
 
 

@@ -125,61 +125,54 @@ def fs_list(dir_path: str = "") -> str:
 # 2. 终极执行原语 (Shell Execution)
 # ==========================================
 
-def run_shell(command: str) -> str:
+def run_shell(command: str, is_background: bool = False) -> str:
     """
-    在安全的沙箱工作区（workspace）执行 CMD 命令。
-    当你需要运行代码（python xxx.py）、查看环境、或者使用 start 打开网页时，使用此工具。
-    注意：禁止启动常驻 Web 服务器（如 python -m http.server）。
+    在安全的沙箱工作区执行 CLI 命令。
+    普通命令（如 python xxx.py, dir, git status 等）请保持 is_background=False，你会立刻拿到执行结果。
+    如果是启动服务器、GUI 程序、或需要长时间阻塞的常驻命令，请设置 is_background=True。
 
-    :param command: 要执行的命令，例如 'python test.py' 或 'start index.html'
+    :param command: 要执行的命令，例如 'python test.py'
+    :param is_background: 是否转入后台运行
     """
     command = command.strip()
     if not command:
-        return "❌ 命令为空。"
+        return "❌ [沙箱拦截] 命令为空。"
 
-    # 1. 拦截 Web 服务器
-    if "http.server" in command or "npm run" in command or "flask run" in command:
-        return "❌ [沙箱拦截] 禁止启动常驻 Web 服务器。请直接使用 `start 文件名.html` 打开网页。"
-
-    # 2. 黑名单拦截
+    # 1. 黑名单拦截
     for pattern in DANGEROUS_PATTERNS:
         if re.search(pattern, command, re.IGNORECASE):
             return f"❌ [沙箱拦截] 包含高危操作（{pattern}），拒绝执行。"
 
-    # 3. 白名单校验（提取第一个词）
+    # 2. 白名单校验
     base_cmd = command.split()[0].lower()
     if base_cmd not in ALLOWED_COMMANDS:
         return f"❌ [沙箱拦截] 命令（{base_cmd}）不在白名单中，拒绝执行。"
 
-    # 4. 智能处理 start 命令（打开网页）
-    if command.lower().startswith("start "):
-        file_path = command[6:].replace('"', '').strip()
-        target_abs = _safe_join(SAFE_WORKSPACE, file_path)
+    safe_cwd = WORK_SPACE["read_limit"]
 
-        if target_abs and os.path.exists(target_abs) and (target_abs.endswith(".html") or target_abs.endswith(".htm")):
+    # 3. 如果是 HTML 文件，直接调起系统默认浏览器
+    if command.lower().startswith("start ") and (".html" in command or ".htm" in command):
+        file_path = command[6:].replace('"', '').strip()
+        target_abs = os.path.join(safe_cwd, file_path)
+        if os.path.exists(target_abs):
             webbrowser.open(f"file:///{target_abs}")
             return "✅ 已成功在默认浏览器中打开网页。"
-        else:
-            return f"❌ 找不到网页文件: {file_path}"
+        return f"❌ 找不到网页文件: {file_path}"
 
-    # 5. 非阻塞执行（针对 Pygame 等 GUI 程序，或者长时间运行的脚本）
-    # 如果你需要程序在后台一直跑，或者它是个图形界面，用 Popen
-    if command.lower().startswith("python ") and ".py" in command:
+    # 4. 非阻塞执行（后台运行）
+    if is_background:
         try:
-            # stdout/stderr 重定向到黑洞，防止污染 MCP 通信管道
-            subprocess.Popen(
-                command, shell=True, cwd=SAFE_WORKSPACE,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
-            return "✅ 已成功在后台启动 Python 程序（如果是 GUI 或游戏，请在弹出的窗口中查看）。"
+            print(f"  -> [沙箱执行] 启动后台常驻程序: {command}", file=sys.stderr)
+            subprocess.Popen(command, shell=True, cwd=safe_cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return "✅ 命令已转入后台启动（无输出返回）。"
         except Exception as e:
             return f"❌ 启动失败: {e}"
 
-    # 6. 阻塞执行（针对需要立刻拿到结果的普通命令，如 dir, ping 等）
+    # 5. 同步阻塞执行（等待结果）
     try:
-        print(f"  -> [沙箱执行] 在 {SAFE_WORKSPACE} 目录下执行: {command}", file=sys.stderr)
+        print(f"  -> [沙箱执行] 执行命令并等待结果: {command}", file=sys.stderr)
         result = subprocess.run(
-            command, shell=True, cwd=SAFE_WORKSPACE,
+            command, shell=True, cwd=safe_cwd,
             capture_output=True, text=True, encoding='gbk', errors='ignore',
             timeout=TIME_LIMIT
         )
@@ -188,10 +181,12 @@ def run_shell(command: str) -> str:
         error = result.stderr.strip()
 
         if result.returncode != 0:
-            return f"⚠️ 命令执行返回错误代码 {result.returncode}:\n{error}\n\n输出:\n{output}"
+            return f"⚠️ 命令执行报错 {result.returncode}:\n{error}\n\n输出:\n{output}"
+
         return f"✅ 执行成功:\n{output}" if output else "✅ 命令执行成功（无输出）。"
+
     except subprocess.TimeoutExpired:
-        return f"❌ [沙箱拦截] 命令执行超时（超过 {TIME_LIMIT} 秒），已被强制终止。"
+        return f"❌ [沙箱拦截] 命令执行超时（超过 {TIME_LIMIT} 秒），已被强制终止。如果这是个常驻服务，请设置 is_background=True。"
     except Exception as e:
         return f"❌ 命令执行失败: {e}"
 

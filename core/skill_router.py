@@ -1,6 +1,6 @@
 import os
 import yaml
-from config import BASE_DIR,MEM_AGENT_SKILLS
+from config import BASE_DIR,MEM_AGENT_SKILLS,PROMPTS
 
 
 class SkillRouter:
@@ -39,13 +39,7 @@ class SkillRouter:
         if not self.skills_meta:
             return ""
 
-        prompt = "\n【系统技能库（渐进式披露）】：\n"
-        prompt += "你拥有一系列专项技能。当你发现当前任务需要特定领域的知识或流程时，请**严格遵守以下步骤**：\n"
-        prompt += "1. 先根据下方描述，匹配最合适的技能。\n"
-        prompt += "2. **必须**调用 `fs_read` 工具读取该技能的说明书（路径格式：`memory/agent/skills/技能名/SKILL.md`），切勿盲目瞎猜！\n"
-        prompt += "3. 按照该说明书中的指引，按需用 `fs_read` 查阅该技能目录下的其他子文件，或用 `run_shell` 执行相关脚本。\n\n"
-
-        prompt += "可用技能列表：\n"
+        prompt = PROMPTS.get('skill_prompt')
         for s in self.skills_meta:
             desc_text = s.get("description") or s.get("desc") or "无描述"
             prompt += f"- {s['name']}: {desc_text}\n"

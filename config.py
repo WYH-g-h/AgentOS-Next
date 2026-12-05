@@ -6,37 +6,31 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-CORE_DIR=os.path.join(BASE_DIR,'core')
-
+# 定义工作区
 WORKSPACE_DIR = os.path.join(BASE_DIR, "workspace")
-MEMORY_DIR=os.path.join(WORKSPACE_DIR,"memory")
+os.makedirs(WORKSPACE_DIR, exist_ok=True)
+WORK_SPACE = {
+    "read_limit": WORKSPACE_DIR,
+    "write_limit": WORKSPACE_DIR,
+}
 
-# 🌟 分区定义
+# 定义记忆文件夹
+MEMORY_DIR=os.path.join(WORKSPACE_DIR,"memory")
+# 分区定义
 MEM_RESOURCES_DIR = os.path.join(MEMORY_DIR, "resources")   # 外部知识
 MEM_USER_DIR = os.path.join(MEMORY_DIR, "user")             # 用户画像/偏好
-
 MEM_DAILY_LOGS=os.path.join(MEMORY_DIR, "daily_logs")       # 历史日志
-
-
 MEM_AGENT_DIR = os.path.join(MEMORY_DIR, "agent")           # agent 自身经验
 MEM_AGENT_SKILLS = os.path.join(MEM_AGENT_DIR, "skills")    # agent 技能
-MEM_AGENT_MEMS = os.path.join(MEM_AGENT_DIR, "memories")    # agent 经验
+MEM_AGENT_MEMS = os.path.join(MEM_AGENT_DIR, "memories")    # agent 事实
+MEM_AGENT_LESSONS=os.path.join(MEM_AGENT_DIR,"lessons")     # agent 经验
 
+OUTPUTS_DIR = os.path.join(WORKSPACE_DIR, "outputs")
 
-os.makedirs(WORKSPACE_DIR, exist_ok=True)
-os.makedirs(MEMORY_DIR, exist_ok=True)
+# 禁止读写的文件或目录
+PROTECTED_NAMES = ["core", "app.py", "graph.py", "config.py", "mcp_servers"]
 
-os.makedirs(MEM_RESOURCES_DIR, exist_ok=True)
-
-os.makedirs(MEM_USER_DIR, exist_ok=True)
-
-os.makedirs(MEM_AGENT_SKILLS, exist_ok=True)
-os.makedirs(MEM_AGENT_MEMS, exist_ok=True)
-
-os.makedirs(MEM_DAILY_LOGS, exist_ok=True)
-
-
-# 黑名单
+# 命令黑名单
 DANGEROUS_PATTERNS = [
     r"rm\s+-rf",        # Linux 删库
     r"mkfs",            # 格式化
@@ -48,28 +42,55 @@ DANGEROUS_PATTERNS = [
     r"reg\s+delete",    # 删注册表
     r":\(\)\s*\{\s*:\|:&\s*\};:", # 著名的 fork 炸弹
 ]
-# 工作区
-WORK_SPACE = {
-    "read_limit": WORKSPACE_DIR,
-    "write_limit": WORKSPACE_DIR,
-}
-
-# 白名单
+# 命令白名单
 ALLOWED_COMMANDS = [
-    "python", "dir", "ls", "start", "echo", "type",
-    "cat", "mkdir", "copy", "move",
+    "python", "dir", "ls", "start",
+    "echo", "type","cat", "mkdir",
+    "copy", "move",
 ]
 
-# 禁止读写的文件或目录
-PROTECTED_NAMES = ["core", "app.py", "graph.py", "config.py", "mcp_servers"]
-
+# 工具运行时上限
 TIME_LIMIT=30
 
+# 提示词
+PROMPTS = {
+    "system_prompt": """你的大脑由文件系统构成，请通过读写文件来维持记忆。
+
+【你的工作区与记忆架构】：
+- 工作区：`workspace/`
+- 记忆库：`workspace/memory/`（仅限读写记忆文件）
+- 产出区：`workspace/outputs/`（**所有你生成的代码、截图、CSV等文件，必须保存到该目录下**！）
+- `memory/user/`：用户画像与偏好（profile.md, preferences.md）。
+- `memory/agent/`：你的技能库（skills/）、踩坑经验（lessons/）、长期事实（memories/）。
+- `memory/resources/`：外部文档、代码库、网页资料。
+- `memory/daily_logs/`：每日事件流水账。
+
+【核心规则（极其重要）】：
+1. **双重写入死命令**：每次保存外部资料或新经验时，**必须同时执行两次 `fs_write`**！第一步写具体文件，第二步更新对应目录的 `index.md`（如 `memory/resources/index.md`）。严禁只写内容不写索引！
+2. **精准检索**：用户提及过往或需要资料时，先查 `index.md`，再按需读取对应文件。
+3. **精准沉淀**：任务完成后，必须调用 `fs_write` 将关键信息写入对应分区。用户信息写进 user，经验写进 agent，严禁混写。
+4. **日志规范**：记录日常日志前，先调用 `get_current_date`，然后保存为 `memory/daily_logs/YYYY-MM-DD.md`。
+5. **绝对真实**：严禁说“我无法记住”，你拥有文件系统；严禁凭空捏造事实。
+6. **防重复**：如果上下文中已有文件内容，绝对不要重复调用 `fs_read`。
+7. **任务闭环**：所有任务完成后，调用 `finish_task` 汇报结果。""",
+
+    "skill_prompt": """
+
+【系统技能库（渐进式披露）】：
+你拥有一系列专项技能。当你发现当前任务需要特定领域的知识或流程时，请**严格遵守以下步骤**："
+1. 先根据下方描述，匹配最合适的技能。"
+2. **必须**调用 `fs_read` 工具读取该技能的说明书（路径格式：`memory/agent/skills/技能名/SKILL.md`），切勿盲目瞎猜！"
+3. 按照该说明书中的指引，按需用 `fs_read` 查阅该技能目录下的其他子文件，或用 `run_shell` 执行相关脚本。"
+
+可用技能列表：
+"""
+}
+
+IS_CLOUD=os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
 
 # 用于测试路径是否正确的函数
 def test():
     print("BASE_DIR:", BASE_DIR)
-    print("CORE_DIR:",CORE_DIR)
 
 if __name__ == '__main__':
     test()

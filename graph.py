@@ -13,7 +13,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from core.mcp.mcp_host import get_all_active_tools
 from core.context_manager import context_mgr
-from core.skill_router import skill_router
+from config import IS_CLOUD
 
 
 # ==========================================
@@ -28,7 +28,7 @@ class AgentState(TypedDict):
 # ==========================================
 # 2. 初始化大模型
 # ==========================================
-USE_CLOUD_MODEL = os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
+USE_CLOUD_MODEL = IS_CLOUD
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
 
 if USE_CLOUD_MODEL:
@@ -59,14 +59,11 @@ async def manager_node(state: AgentState):
     if not user_query:
         user_query = "请根据之前的上下文继续执行。"
 
-    # 获取技能列表（渐进式披露的第一层）
-    skills_prompt = skill_router.get_metadata_prompt()
 
     # 调用大管家打包完整系统提示词（包含了记忆架构、技能、核心规则）
     final_msgs = context_mgr.pack_context(
         messages=state["messages"],
         user_query=user_query,
-        skills_prompt=skills_prompt
     )
 
     return {
@@ -80,6 +77,7 @@ async def agent_node(state: AgentState):
 
     active_tools = get_all_active_tools()
     dynamic_llm = llm.bind_tools(active_tools) if active_tools else llm
+
     response = await dynamic_llm.ainvoke(state["final_messages"])
 
     if getattr(response, "tool_calls", []):
@@ -139,7 +137,7 @@ def should_continue(state: AgentState):
         return "end"
 
     if getattr(last_msg, "tool_calls", []):
-        # 🌟 定义高危工具
+        # 定义高危工具
         DANGEROUS_TOOLS = ["run_shell", "mcp_install_plugin"]
 
         for tc in last_msg.tool_calls:
@@ -178,7 +176,6 @@ workflow.add_conditional_edges(
 )
 workflow.add_edge("approval", "tools")
 workflow.add_edge("tools", "manager")
-
 
 memory = MemorySaver()
 # 编译图
