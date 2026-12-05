@@ -94,6 +94,26 @@ def fs_write(filepath: str, content: str) -> str:
         return f"❌ 写入失败: {e}"
 
 
+def fs_append(filepath: str, content: str) -> str:
+    """
+    向指定文件追加内容。如果文件不存在会新建。
+
+    :param filepath: 相对工作区的文件路径
+    :param content: 要追加的文本内容
+    """
+    filepath = _clean_path(filepath)
+    target_path = _safe_join(SAFE_WORKSPACE, filepath)
+    if not target_path:
+        return "❌ 拒绝访问：不能写入工作区以外的文件。"
+    try:
+        os.makedirs(os.path.dirname(target_path), exist_ok=True)
+        with open(target_path, 'a', encoding='utf-8') as f:
+            f.write(content + "\n")
+        return f"✅ 内容已成功追加到: workspace/{filepath}"
+    except Exception as e:
+        return f"❌ 追加失败: {e}"
+
+
 def fs_list(dir_path: str = "") -> str:
     """
     列出 workspace 工作区下的目录和文件结构。

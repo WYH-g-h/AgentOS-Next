@@ -36,85 +36,65 @@ class ContextManager:
             turns.append(current)
         return turns
 
-    def _is_valid_turn(self, turn: list) -> bool:
-        """
-        校验一个轮次内部工具调用链是否完整：
-        每个带 tool_calls 的 AIMessage，后面都必须有对应 tool_call_id 的 ToolMessage。
-        不完整的轮次（比如审批挂起时）不能直接发给 DeepSeek。
-        """
-        pending_ids = set()
-        for msg in turn:
-            if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
-                for tc in msg.tool_calls:
-                    pending_ids.add(tc["id"])
-            elif isinstance(msg, ToolMessage):
-                pending_ids.discard(msg.tool_call_id)
-        return len(pending_ids) == 0
-
-    def pack_context(self, messages: list, user_query: str) -> list:
+    def pack_for_agent(self, messages: list) -> list:
+        """供去掉 Manager 节点后的 Agent 直接调用"""
         # 1. 系统提示词
         sys_prompt = PROMPTS["system_prompt"]
         skills_prompt = skill_router.get_metadata_prompt()
         if skills_prompt:
             sys_prompt += skills_prompt
-            print(f"  -> [大管家] 已注入技能元数据")
 
         packed_messages = [SystemMessage(content=sys_prompt)]
 
-        # 2. 彻底清洗悬空的 ToolMessage（防止孤儿消息爆 400）
+        # 2. 提取所有历史对话，彻底把工具调用扁平化为纯文本
         clean_history = []
-        pending_tool_ids = set()
+        pending_tools = {}
 
+        # 我们只遍历历史消息（排除最后一条，因为最后一条可能是本轮刚刚生成的 ToolMessage，需要特殊处理）
         for msg in messages[:-1]:
-            if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
-                pending_tool_ids.update(tc["id"] for tc in msg.tool_calls)
+            if isinstance(msg, HumanMessage):
+                # 遇到新的用户提问，说明上一轮彻底结束了，清空 pending_tools 防止串线
+                pending_tools.clear()
                 clean_history.append(msg)
-            elif isinstance(msg, ToolMessage):
-                if msg.tool_call_id in pending_tool_ids:
-                    pending_tool_ids.discard(msg.tool_call_id)
-                    clean_history.append(msg)
+            elif isinstance(msg, AIMessage):
+                if getattr(msg, "tool_calls", None):
+                    for tc in msg.tool_calls:
+                        pending_tools[tc["id"]] = f"[调用工具 {tc['name']}，参数: {tc['args']}]"
+                    # 如果模型还输出了思考文本，保留下来
+                    if msg.content:
+                        clean_history.append(AIMessage(content=msg.content))
                 else:
-                    # 这个 ToolMessage 的爹被过滤了，它成了孤儿，直接干掉！
-                    pass
-            else:
-                clean_history.append(msg)
+                    if msg.content:
+                        clean_history.append(msg)
+            elif isinstance(msg, ToolMessage):
+                if msg.tool_call_id in pending_tools:
+                    desc = pending_tools.pop(msg.tool_call_id)
+                    clean_history.append(AIMessage(content=f"{desc}\n执行结果: {msg.content}"))
 
+        # 3. 防爆显存（按模型截断历史，只截取最近的纯文本对话）
+        if self.is_cloud:
+            final_history = clean_history[-30:]
+        else:
+            final_history = clean_history[-8:]
+
+        packed_messages.extend(final_history)
+
+        # 4. 拼装最后一条最新消息
         latest = messages[-1]
-
-        # 3. 按轮次切分清洗后的历史
-        turns = self._split_into_turns(clean_history)
-
-        # 4. 从最近往远挑，只保留结构完整的轮次，直到达到上限
-        selected_turns = []
-        msg_count = 1  # 算上最后的 latest
-        for turn in reversed(turns):
-            if not self._is_valid_turn(turn):
-                print(f"  -> [大管家] 跳过结构不完整的轮次（{len(turn)} 条消息）")
-                continue
-            if msg_count + len(turn) > self.max_recent_messages:
-                break
-            selected_turns.append(turn)
-            msg_count += len(turn)
-
-        selected_turns.reverse()
-
-        # 5. 拼装
-        for turn in selected_turns:
-            packed_messages.extend(turn)
-        packed_messages.append(latest)
-
-        # 6. 最终安全检查：如果最新一条 `latest` 是 ToolMessage，说明我们的图刚好停在 `tools_node` 后，还没来得及进 `agent_node`，我们强行剥离它，让 agent 重新思考
-        # 注意：因为你的 `latest` 通常是 HumanMessage，这一步其实起兜底作用。
-        while packed_messages and isinstance(packed_messages[-1], ToolMessage):
-            # 如果最后是孤立的 ToolMessage，直接丢掉，迫使 Agent 重新发起工具调用
-            packed_messages.pop()
-
-        # 7. Token 统计
-        total_text = "".join([str(getattr(m, "content", "")) for m in packed_messages])
-        current_tokens = len(self.encoding.encode(total_text))
-        print(f"  -> [大管家] 本轮打包完毕，共 {current_tokens} token（模式: {'云端' if self.is_cloud else '本地'}）")
+        if isinstance(latest, ToolMessage):
+            # 【极其关键】如果是工具刚跑完，我们要告诉大模型工具结果，但不能破坏结构
+            # 所以我们把它伪装成人类的消息发给大模型
+            # 找一下这个工具的结果
+            tool_desc = f"[系统反馈] 工具执行结果: {latest.content}"
+            packed_messages.append(HumanMessage(content=f"{tool_desc}\n请根据上述结果，继续执行任务。"))
+        elif isinstance(latest, AIMessage) and getattr(latest, "tool_calls", None):
+            # 如果是因为某种原因模型刚生成工具调用就断了，我们直接追加一句催促
+            packed_messages.append(HumanMessage(content="请继续执行任务。"))
+        else:
+            packed_messages.append(latest)
 
         return packed_messages
+
 
 
 context_mgr = ContextManager()

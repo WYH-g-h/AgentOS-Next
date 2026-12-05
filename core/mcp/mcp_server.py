@@ -27,6 +27,12 @@ def get_parameters_schema(func):
         else:
             required.append(name)
         properties[name] = prop_info
+    if not properties:
+        return {
+            "type": "object",
+            "properties": {},
+            "required": []
+        }
     return {
         "type": "object",
         "properties": properties,
@@ -103,6 +109,8 @@ def main():
                     # 执行函数
                     if "kwargs" in args and len(args) == 1:
                         args = args["kwargs"]
+                    if "kwargs" in args:
+                        del args["kwargs"]
                     try:
                         result = func(**args)
                         response = {"status": "success", "result": str(result)}

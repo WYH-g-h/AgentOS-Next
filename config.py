@@ -86,7 +86,8 @@ PROMPTS = {
 """
 }
 
-IS_CLOUD=os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
+IS_CLOUD = False
+#IS_CLOUD=os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
 
 # 用于测试路径是否正确的函数
 def test():

@@ -47,52 +47,24 @@ else:
 # ==========================================
 # 3. 节点函数定义
 # ==========================================
-async def manager_node(state: AgentState):
-    print("\n[🧹 大管家] 正在打包上下文...")
-
-    # 提取最新的用户提问
-    user_query = ""
-    for msg in reversed(state["messages"]):
-        if isinstance(msg, HumanMessage):
-            user_query = msg.content
-            break
-    if not user_query:
-        user_query = "请根据之前的上下文继续执行。"
-
-
-    # 调用大管家打包完整系统提示词（包含了记忆架构、技能、核心规则）
-    final_msgs = context_mgr.pack_context(
-        messages=state["messages"],
-        user_query=user_query,
-    )
-
-    return {
-        "final_messages": final_msgs,
-        "steps": state.get("steps", 0) + 1,
-    }
-
 
 async def agent_node(state: AgentState):
     print("\n[🤖 主代理] 正在思考...")
 
+    # 核心变化：在这里现场打包安全的上下文
+    safe_messages = context_mgr.pack_for_agent(state["messages"])
+
     active_tools = get_all_active_tools()
     dynamic_llm = llm.bind_tools(active_tools) if active_tools else llm
 
-    response = await dynamic_llm.ainvoke(state["final_messages"])
+    # 用安全打包后的上下文去请求
+    response = await dynamic_llm.ainvoke(safe_messages)
 
     if getattr(response, "tool_calls", []):
         for tc in response.tool_calls:
             print(f"  -> 🎯 决定调用工具: {tc['name']}，参数: {tc['args']}")
-            if tc["name"] == "finish_task":
-                print(f"\n🏁 [大结局] 模型宣布任务结束：{tc['args'].get('summary')}")
     else:
         print(f"  -> 💬 决定直接回答。")
-        if response.content:
-            response.tool_calls = [{
-                "name": "finish_task",
-                "args": {"summary": response.content},
-                "id": f"auto_finish_{uuid.uuid4().hex[:8]}"
-            }]
 
     return {"messages": [response]}
 
@@ -148,6 +120,8 @@ def should_continue(state: AgentState):
                 return "need_approval"
 
         return "continue"
+    if last_msg.content and not getattr(last_msg, "tool_calls", None):
+        return "end"
 
     return "end"
 
@@ -157,13 +131,11 @@ def should_continue(state: AgentState):
 # ==========================================
 workflow = StateGraph(AgentState)
 
-workflow.add_node("manager", manager_node)
 workflow.add_node("agent", agent_node)
 workflow.add_node("tools", tools_node)
 workflow.add_node("approval", approval_node)
 
-workflow.add_edge(START, "manager")
-workflow.add_edge("manager", "agent")
+workflow.add_edge(START, "agent")
 
 
 workflow.add_conditional_edges(
@@ -175,7 +147,7 @@ workflow.add_conditional_edges(
     }
 )
 workflow.add_edge("approval", "tools")
-workflow.add_edge("tools", "manager")
+workflow.add_edge("tools", "agent")
 
 memory = MemorySaver()
 # 编译图
