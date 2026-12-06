@@ -8,9 +8,9 @@ from langchain_core.messages import ToolMessage, AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 
-from core.mcp.mcp_host import get_all_active_tools
+from core.mcp.mcp_host import get_all_active_tools,ensure_external_tools
 from core.context_manager import context_mgr
-from config import IS_CLOUD,AGENT_CONF
+from config import IS_CLOUD,AGENT_CONF,DANGEROUS_TOOLS
 
 
 # ==========================================
@@ -19,6 +19,7 @@ from config import IS_CLOUD,AGENT_CONF
 class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
     steps: int  # 防死循环计数器
+    repeat_count: int
 
 
 # ==========================================
@@ -47,6 +48,8 @@ else:
 async def agent_node(state: AgentState):
     print("\n[🤖 主代理] 正在思考...")
 
+    await ensure_external_tools()  # 首次真正加载外部插件
+
     # 核心变化：在这里现场打包安全的上下文
     safe_messages = context_mgr.pack_for_agent(state["messages"])
 
@@ -64,9 +67,19 @@ async def agent_node(state: AgentState):
 
     return {
         "messages": [response],
-        "steps": state.get("steps", 0) + 1
+        "steps": state.get("steps", 0) + 1,
+        "repeat_count": state.get("repeat_count", 0),
     }
 
+def _calc_repeat_count(messages) -> int:
+    """根据最近两条 AI tool_calls 是否完全相同，返回 2（相同）或 0（不同）。"""
+    ai_with_calls = [m for m in messages if isinstance(m, AIMessage) and getattr(m, "tool_calls", None)]
+    if len(ai_with_calls) < 2:
+        return 0
+    a, b = ai_with_calls[-2], ai_with_calls[-1]
+    ca = sorted([(tc["name"], str(tc["args"])) for tc in a.tool_calls])
+    cb = sorted([(tc["name"], str(tc["args"])) for tc in b.tool_calls])
+    return 2 if ca == cb else 0
 
 async def tools_node(state: AgentState):
     print("\n[⚙️ 执行器] 正在执行工具...")
@@ -86,6 +99,13 @@ async def tools_node(state: AgentState):
     for tool_call in actual_tool_calls:
         tool_name = tool_call["name"]
         tool_id = tool_call["id"]
+
+        if not tool_name or not str(tool_name).strip():
+            outputs.append(ToolMessage(
+                content="⚠️ 工具名为空，请重新选择要调用的工具。",
+                tool_call_id=tool_id
+            ))
+            continue
 
         if tool_name in tool_map:
             tool = tool_map[tool_name]
@@ -110,50 +130,45 @@ async def tools_node(state: AgentState):
                 tool_call_id=tc["id"]
             ))
 
-    return {"messages": outputs}
+    return {"messages": outputs, "repeat_count": _calc_repeat_count(state["messages"] + outputs)}
 
 def approval_node(state: AgentState):
-    """这是一个空节点，它的唯一作用就是让图在这里停下，等待人类确认"""
+    """空节点：仅用于让图在 interrupt_before 处挂起，等待人类审批。"""
     print("\n[⏸️ 审批节点] 图已挂起，等待前端人类审批...")
-    return state
+    return {}
 
 
 def should_continue(state: AgentState):
     messages = state["messages"]
     last_msg = messages[-1]
     current_steps = state.get("steps", 0)
+    repeat_count = state.get("repeat_count", 0)
 
-    # 1. 步数硬限制（防死循环兜底）
+    # 1. 步数硬限制
     if current_steps > 15:
         print("⚠️ [系统] 触发最大步数限制，强制停止。")
         return "end"
 
-    # 2. 如果有工具调用请求
     if getattr(last_msg, "tool_calls", []):
-        DANGEROUS_TOOLS = ["run_shell",
-                           "mcp_install_plugin",
-                           "python_execute",
-                            "call_api",
-                            ]
-
-        # 3. 防复读机：全局往前找最近一次工具调用，比对是否完全一样
+        # 2. 防复读机（允许失败重试 1 次，重复达 2 次才杀）
         if len(messages) >= 3:
             prev_tool_call_msg = None
-            for msg in reversed(messages[:-1]):
-                if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
-                    prev_tool_call_msg = msg
+            for i in range(len(messages) - 2, -1, -1):
+                if isinstance(messages[i], AIMessage) and getattr(messages[i], "tool_calls", None):
+                    prev_tool_call_msg = messages[i]
                     break
 
             if prev_tool_call_msg:
-                # 排序后比对，防止工具调用的顺序不同导致误判
                 curr_calls = sorted([(tc["name"], str(tc["args"])) for tc in last_msg.tool_calls])
                 prev_calls = sorted([(tc["name"], str(tc["args"])) for tc in prev_tool_call_msg.tool_calls])
 
                 if curr_calls == prev_calls:
-                    print("⚠️ [系统] 检测到重复调用相同的工具和参数，触发防死循环拦截！")
-                    return "end"
+                    if repeat_count >= 2:
+                        print("⚠️ [系统] 重复调用相同工具/参数已达 2 次，强制停止。")
+                        return "end"
+                    print("  -> 🔁 [系统] 检测到重复调用，本次放行（已重复 %d 次）。" % repeat_count)
 
-        # 4. 判断是否需要审批或结束（优先级：高危 > 结束 > 继续）
+        # 3. 高危优先级最高
         has_dangerous = any(tc["name"] in DANGEROUS_TOOLS for tc in last_msg.tool_calls)
         has_finish = any(tc["name"] == "finish_task" for tc in last_msg.tool_calls)
 
@@ -164,11 +179,9 @@ def should_continue(state: AgentState):
 
         return "continue"
 
-    # 5. 如果模型没有调工具，直接输出了文本，直接结束
     if last_msg.content:
         return "end"
 
-    # 6. 兜底（比如空回复）
     print("⚠️ [系统] 模型既没有调用工具，也没有输出文本，强制结束。")
     return "end"
 

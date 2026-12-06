@@ -1,8 +1,6 @@
 import json
-from config import WORKSPACE_DIR
+from config import MCP_REGISTRY_FILE
 import os
-
-MCP_REGISTRY_FILE = os.path.join(WORKSPACE_DIR, "mcp_registry.json")
 
 def mcp_list_plugins() -> str:
     """

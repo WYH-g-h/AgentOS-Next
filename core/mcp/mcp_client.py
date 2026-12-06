@@ -20,6 +20,15 @@ class MCPClient:
     def __init__(self):
         self.process=None
         self._lock=threading.Lock()
+        self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self.start_server()
+
+    def _recover(self, reason: str):
+        print(f"[MCP Client] 触发恢复：{reason}，正在重启 MCP Server...")
+        try:
+            self.shutdown()
+        except Exception:
+            pass
         self.start_server()
 
     def start_server(self):
@@ -67,12 +76,12 @@ class MCPClient:
                 except Exception as e:
                     return {"status": "error", "result": f"MCP通信异常: {str(e)}"}
 
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            future = executor.submit(_do_request)
-            try:
-                return future.result(timeout=timeout)
-            except concurrent.futures.TimeoutError:
-                return {"status": "error", "result": f"工具执行超时（超过 {timeout} 秒），已被强制中断。"}
+        future = self._executor.submit(_do_request)
+        try:
+            return future.result(timeout=timeout)
+        except concurrent.futures.TimeoutError:
+            self._recover(f"工具执行超时 {timeout}s")
+            return {"status": "error", "result": f"工具执行超时（{timeout}s），已重启 MCP Server"}
 
     def shutdown(self):
         if self.process and self.process.poll() is None:

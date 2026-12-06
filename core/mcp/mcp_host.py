@@ -89,28 +89,21 @@ async def get_external_plugins_tools():
         print(f"  -> [MCP Host] 拉取外部插件工具失败: {e}")
         return []
 
+async def ensure_external_tools():
+    """惰性加载外部插件工具，协程安全，只在首次 await 时真正拉取。"""
+    global _standard_tools_cache
+    if _standard_tools_cache is None:
+        _standard_tools_cache = await get_external_plugins_tools()
+    return _standard_tools_cache
 
 def get_all_active_tools(user_query: str = ""):
     """
     🌟 终极合并接口：彻底放弃语义路由，把所有的工具（本地+外部）直接给大模型。
     """
     custom_tools = get_custom_tools()
-
-    # 尝试获取外部工具（用缓存兜底，不会每次等）
-    try:
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-
-        if loop and loop.is_running():
-            standard_tools = _standard_tools_cache or []
-        else:
-            standard_tools = asyncio.run(get_external_plugins_tools())
-    except Exception:
-        standard_tools = _standard_tools_cache or []
-
-    # 剔除外部容易冲突的工具（如果你需要）
+    # 外部工具交给调用方 await ensure_external_tools() 后再合并
+    standard_tools = _standard_tools_cache or []
+    # 剔除外部容易冲突的工具
     blocked_names = ["write_file", "edit_file", "read_file"]
     valid_standard_tools = [t for t in standard_tools if t.name not in blocked_names]
 
@@ -121,9 +114,7 @@ def get_all_active_tools(user_query: str = ""):
 
     if not IS_CLOUD:
         blocked_for_local = ["mcp_install_plugin", "mcp_list_plugins", "run_shell"]
-        # 甚至你可以只给它留 fs_read, fs_write, fs_list, get_current_date
         custom_tools = [t for t in custom_tools if t.name not in blocked_for_local]
-        # 直接返回，不加载外部 MCP
         return custom_tools
 
     return active_tools

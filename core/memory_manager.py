@@ -14,7 +14,8 @@ from config import (
     MEM_AGENT_MEMS,
     MEM_AGENT_LESSONS,
     OUTPUTS_DIR,
-    MCP_REGISTRY_FILE
+    MCP_REGISTRY_FILE,
+    AGENT_CONF,
 )
 
 
@@ -38,7 +39,6 @@ class MemoryManager:
             MEM_AGENT_DIR,
             MEM_AGENT_SKILLS,MEM_AGENT_MEMS,MEM_AGENT_LESSONS,
             self.sessions_dir,self.traces_dir,
-            MCP_REGISTRY_FILE,
             OUTPUTS_DIR,
         ]
         for d in dirs:
@@ -62,13 +62,12 @@ class MemoryManager:
 
 ## 4. 每日日志 (daily_logs/)
 - 按 YYYY-MM-DD.md 格式存放。
-
 （提示：为保持上下文精简，此处仅为顶层导航。若需查找具体文件，请先查看子目录下的 index.md）
 """,
-            # 🌟 分区子索引
+            # 分区子索引
             os.path.join(MEM_RESOURCES_DIR, "index.md"): "# 📂 外部资源索引\n\n- 暂无资料。\n",
             os.path.join(MEM_AGENT_MEMS, "index.md"): "# 🧠 长期事实索引\n\n- 暂无记录。\n",
-            os.path.join(MEM_AGENT_LESSONS, "index.md"): "# 💡 经验教训索引\n\n- 暂无记录。\n"
+            os.path.join(MEM_AGENT_LESSONS, "index.md"): "# 💡 经验教训索引\n\n- 暂无记录。\n",
         }
 
         for filepath, default_content in files_to_init.items():
@@ -77,26 +76,25 @@ class MemoryManager:
                 with open(filepath, 'w', encoding='utf-8') as f:
                     f.write(default_content)
 
+        if not os.path.exists(MCP_REGISTRY_FILE):
+            with open(MCP_REGISTRY_FILE, "w", encoding="utf-8") as f:
+                json.dump({}, f, ensure_ascii=False, indent=2)
+
     def _sync_seed_skills(self):
-        """将代码库根目录的种子技能库，同步到工作区"""
-        # 源路径：项目根目录下的 skills/
+        """将代码库根目录的种子技能库，增量同步到工作区（只补缺，不覆盖）"""
         seed_dir = os.path.join(BASE_DIR, "skills")
-        # 目标路径：工作区下的 memory/agent/skills/
         target_dir = MEM_AGENT_SKILLS
 
         if not os.path.exists(seed_dir):
             return
 
-        # 遍历种子库里的每个技能文件夹
         for skill_name in os.listdir(seed_dir):
             src_skill = os.path.join(seed_dir, skill_name)
             dst_skill = os.path.join(target_dir, skill_name)
-
-            # 如果源是目录，且工作区里还没有这个技能，才执行复制
             if os.path.isdir(src_skill) and not os.path.exists(dst_skill):
                 try:
                     shutil.copytree(src_skill, dst_skill)
-                    print(f"  -> 🌱 [记忆库] 已自动注入种子技能: {skill_name}")
+                    print(f"  -> 🌱 [记忆库] 已注入种子技能: {skill_name}")
                 except Exception as e:
                     print(f"  -> ⚠️ [记忆库] 注入种子技能 {skill_name} 失败: {e}")
 
@@ -163,6 +161,7 @@ class MemoryManager:
         """保存指定会话的纯文本历史"""
         if not messages:
             return
+        from core.context_manager import context_mgr
         filepath = os.path.join(self.sessions_dir, f"{session_id}.json")
         # 如果文件不存在（第一次发消息），才真正初始化 JSON 结构
         if not os.path.exists(filepath):
@@ -178,14 +177,23 @@ class MemoryManager:
             elif isinstance(msg, AIMessage) and msg.content:
                 history.append({"role": "assistant", "content": msg.content})
 
-        data["history"] = history[-20:]
+        # 按 token 预算从后往前保留（budget 取 AGENT_CONF 的一半给会话存档）
+        budget = AGENT_CONF["history_token_budget"] // 2
+        kept = []
+        used = 0
+        for item in reversed(history):
+            t = context_mgr._count_tokens(item["content"])
+            if used + t > budget:
+                break
+            kept.append(item)
+            used += t
+        kept.reverse()
+        data["history"] = kept
 
-        # 自动起名
-        if data.get("name") == "新对话" and history and history[0]["role"] == "user":
-            data["name"] = history[0]["content"][:10] + "..."
+        if data.get("name") == "新对话" and kept and kept[0]["role"] == "user":
+            data["name"] = kept[0]["content"][:10] + "..."
 
-        # 原子写入
-        with open(filepath, 'w', encoding='utf-8') as f:
+        with open(filepath, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
 
     # ==========================================

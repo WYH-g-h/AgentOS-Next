@@ -31,10 +31,6 @@ MCP_REGISTRY_FILE = os.path.join(MEMORY_DIR, "mcp_registry.json")   # 外部mcp�
 OUTPUTS_DIR = os.path.join(WORKSPACE_DIR, "outputs")        # 产出
 
 
-# 禁止读写的文件或目录
-PROTECTED_NAMES = ["core", "app.py", "graph.py", "config.py", "mcp_servers"]
-
-
 # 命令黑名单
 DANGEROUS_PATTERNS = [
     r"rm\s+-rf",        # Linux 删库
@@ -52,16 +48,17 @@ ALLOWED_COMMANDS = [
     "dir", "ls", "start", "echo", "type",
     "cat", "mkdir", "copy", "move",
     "git", "npm", "node" ,"curl", "tar", "unzip",
+    "findstr",
 ]
 
 
 # API 安全白名单
 ALLOWED_DOMAINS=[
-        "api.github.com",
-        "api.weather.com",
-        "api.openai.com",
-        "restapi.amap.com",
-        "api.tencentcloudapi.com",
+    "api.github.com",
+    "api.weather.com",
+    "api.openai.com",
+    "restapi.amap.com",
+    "api.tencentcloudapi.com",
 ]
 
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
@@ -78,6 +75,9 @@ if WEATHER_API_KEY:
 # 工具运行时上限
 TIME_LIMIT=30
 
+# 危险工具列表
+DANGEROUS_TOOLS = ["run_shell", "mcp_install_plugin", "python_execute", "call_api"]
+
 
 # 提示词
 PROMPTS = {
@@ -90,12 +90,11 @@ PROMPTS = {
 
 【核心规则】：
 1. **检索直连**：需要查阅过往或资料时，**直接从下方附带的【当前记忆库全局总目录】中挑选目标文件**，调用 `fs_read` 读取，严禁盲目瞎找。
-2. **双重写入死命令**：每次保存新资料或新经验时，必须执行两次 `fs_write`！第一步写具体文件，第二步更新对应的 `index.md`（如 `resources/index.md`）。严禁只写内容不写索引！
-3. **精准沉淀**：任务完成后，必须调用 `fs_write` 将关键信息写入对应分区。用户信息写进 user，经验写进 agent，严禁混写。
-4. **日志规范**：记录日常日志前，先调用 `get_current_date`，然后保存为 `memory/daily_logs/YYYY-MM-DD.md`。
-5. **绝对真实**：严禁说“我无法记住”，你拥有文件系统；严禁凭空捏造事实。
-6. **防重复**：如果上下文中已有文件内容，绝对不要重复调用 `fs_read`。
-7. **任务闭环**：所有任务完成后，调用 `finish_task` 汇报结果。
+2. **精准沉淀**：任务完成后，必须调用 `fs_write` 将关键信息写入对应分区。用户信息写进 user，经验写进 agent，严禁混写。
+3. **日志规范**：记录日常日志前，先调用 `get_current_date`，然后保存为 `memory/daily_logs/YYYY-MM-DD.md`。更新任何已有记忆文件时，在文件末尾追加 `> 最后更新: YYYY-MM-DD`。
+4. **绝对真实**：严禁说“我无法记住”，你拥有文件系统；严禁凭空捏造事实。
+5. **防重复**：如果上下文中已有文件内容，绝对不要重复调用 `fs_read`。
+6. **任务闭环**：所有任务完成后，调用 `finish_task` 汇报结果。
 
 【长线任务记忆外置】：
 仅当预估任务需要 5 步以上，或涉及多项并发工具调用时，才需要在执行中调用 fs_write 将当前进度记录到 memory/agent/memories/progress.md。
@@ -107,10 +106,10 @@ PROMPTS = {
     "skill_prompt": """
 
 【系统技能库（渐进式披露）】：
-你拥有一系列专项技能。当你发现当前任务需要特定领域的知识或流程时，请**严格遵守以下步骤**："
-1. 先根据下方描述，匹配最合适的技能。"
-2. **必须**调用 `fs_read` 工具读取该技能的说明书（路径格式：`memory/agent/skills/技能名/SKILL.md`），切勿盲目瞎猜！"
-3. 按照该说明书中的指引，按需用 `fs_read` 查阅该技能目录下的其他子文件，或用 `run_shell` 执行相关脚本。"
+你拥有一系列专项技能。当你发现当前任务需要特定领域的知识或流程时，请**严格遵守以下步骤**：
+1. 先根据下方描述，匹配最合适的技能。
+2. **必须**调用 `fs_read` 工具读取该技能的说明书（路径格式：`memory/agent/skills/技能名/SKILL.md`），切勿盲目瞎猜！
+3. 按照该说明书中的指引，按需用 `fs_read` 查阅该技能目录下的其他子文件，或用 `run_shell` 执行相关脚本。
 
 可用技能列表：
 """
@@ -125,13 +124,14 @@ IS_CLOUD = os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
 # 模式强度配置字典
 MODE_CONFIG = {
     "cloud": {
-        "history_token_budget": 12000,
-        "inject_memory_index": True,
-        "index_max_chars": 1000,
-        "max_tools_per_turn": 15,
-        "tool_output_limit": 4000,
-        "system_prompt":PROMPTS["system_prompt"],
-        "recursion_limit": 60
+        "history_token_budget": 12000,                  # 上下文token预算
+        "inject_memory_index": True,                    # 是否注入全局记忆索引
+        "index_max_chars": 1000,                        # 索引最大字符截断限制
+        "max_tools_per_turn": 15,                       # 单论最大工具调用限制
+        "tool_output_limit": 4000,                      # 单次工具返回限制
+        "system_prompt":PROMPTS["system_prompt"],       # 系统提示词
+        "recursion_limit": 60,                          # langgraph最大递归步数
+        "prompt_limit": 4000,                           # 系统提示词 token 警告阈值
     },
     "local": {
         "history_token_budget": 3000,
@@ -140,7 +140,8 @@ MODE_CONFIG = {
         "max_tools_per_turn": 2,
         "tool_output_limit": 1000,
         "system_prompt":PROMPTS["system_prompt_local"],
-        "recursion_limit": 30
+        "recursion_limit": 30,
+        "prompt_limit":1000,
     }
 }
 

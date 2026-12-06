@@ -17,7 +17,7 @@ def get_parameters_schema(func):
         if param.annotation != inspect.Parameter.empty:
             type_map = {int: "integer", float: "number", bool: "boolean", str: "string"}
             param_type = type_map.get(param.annotation, "string")
-        # 提取 docstring 里的参数说明（简易版，通过解析 Args: 部分）
+        # 提取 docstring 里的参数说明
         prop_info={"type": param_type, "description": f"参数 {name}"}
         if param.default !=inspect.Parameter.empty:
             prop_info['default']=param.default
@@ -85,7 +85,9 @@ def main():
             request = json.loads(line)
             action = request.get('action')
             tool_name = request.get('tool')
-            args = request.get('args', {}).get('kwargs', request.get('args', {}))
+            args = request.get('args', {})
+            if not isinstance(args, dict):
+                args = {}
 
             if action == 'list_tools':
                 # 只返回当前处于 activated 状态的工具
@@ -104,10 +106,6 @@ def main():
                     tool_meta = ALL_TOOLS_REGISTRY[tool_name]
                     func = tool_meta['func']
                     # 执行函数
-                    if "kwargs" in args and len(args) == 1:
-                        args = args["kwargs"]
-                    if "kwargs" in args:
-                        del args["kwargs"]
                     try:
                         result = func(**args)
                         response = {"status": "success", "result": str(result)}

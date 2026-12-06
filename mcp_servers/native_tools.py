@@ -209,12 +209,6 @@ def run_shell(command: str, is_background: bool = False) -> str:
 
 
 def python_execute(code: str) -> str:
-    """
-    直接在沙箱环境中执行一段 Python 代码，并返回运行结果。
-    这比使用 run_shell 更强大，可以直接处理文件、网络、数据分析。
-
-    :param code: 要执行的 Python 代码字符串
-    """
     forbidden_keywords = [
         "os.system", "subprocess", "shutil.rmtree",
         "eval(", "exec(", "__import__", "ctypes",
@@ -223,17 +217,42 @@ def python_execute(code: str) -> str:
     for keyword in forbidden_keywords:
         if keyword in code:
             return f"❌ [沙箱拦截] 检测到高危代码片段（{keyword}），为保护系统安全，拒绝执行。"
+
+    # 运行时路径守卫（注入到用户代码头部）
+    guard_code = '''
+import os, builtins, shutil as _shutil
+_WS = os.path.abspath(os.environ.get("AGENT_WORKSPACE_DIR", "."))
+def _guard(path):
+    if path is None:
+        return path
+    try:
+        p = os.path.abspath(str(path))
+    except Exception:
+        return path
+    if not p.startswith(_WS):
+        raise PermissionError(f"[沙箱拦截] 禁止访问工作区外路径: {path}")
+    return path
+
+_orig_remove = os.remove
+_orig_open = builtins.open
+_orig_rmtree = _shutil.rmtree
+
+os.remove = lambda p, *a, **kw: _orig_remove(_guard(p), *a, **kw)
+builtins.open = lambda p, *a, **kw: _orig_open(_guard(p), *a, **kw)
+_shutil.rmtree = lambda p, *a, **kw: _orig_rmtree(_guard(p), *a, **kw)
+'''
+    full_code = guard_code + "\n\n# ---- 用户代码 ----\n" + code
+
     import tempfile
     temp_path = None
     try:
-        # 将代码写入一个临时文件
         with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False, encoding='utf-8') as f:
-            f.write(code)
+            f.write(full_code)
             temp_path = f.name
 
-        # 执行这个临时文件
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
+        env["AGENT_WORKSPACE_DIR"] = WORKSPACE_DIR   # 传给守卫
         result = subprocess.run(
             [sys.executable, temp_path],
             cwd=WORKSPACE_DIR,
@@ -244,9 +263,7 @@ def python_execute(code: str) -> str:
             timeout=TIME_LIMIT,
             env=env
         )
-
-        os.remove(temp_path)  # 清理
-
+        os.remove(temp_path)
         if result.returncode != 0:
             return f"⚠️ Python 执行报错:\n{result.stderr}"
         return f"✅ 执行成功:\n{result.stdout}" if result.stdout else "✅ 执行成功（无输出）"
