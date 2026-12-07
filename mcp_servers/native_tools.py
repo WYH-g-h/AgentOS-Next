@@ -3,7 +3,9 @@ import sys
 import subprocess
 import webbrowser
 import re
+import datetime
 from config import WORKSPACE_DIR, DANGEROUS_PATTERNS, ALLOWED_COMMANDS, TIME_LIMIT
+from core.registry import tool
 
 
 def _safe_join(base: str, target: str) -> str:
@@ -41,6 +43,7 @@ def _clean_path(filepath: str) -> str:
 # 1. 文件系统原语 (File System Primitives)
 # ==========================================
 
+@tool
 def fs_read(filepath: str) -> str:
     """
     读取指定文件的内容。仅限操作 workspace 工作区内的文件。
@@ -65,6 +68,7 @@ def fs_read(filepath: str) -> str:
         return f"❌ 读取失败: {e}"
 
 
+@tool
 def fs_write(filepath: str, content: str) -> str:
     """
     将内容写入指定文件。如果文件已存在则覆盖。仅限写入 workspace 工作区。
@@ -86,6 +90,7 @@ def fs_write(filepath: str, content: str) -> str:
         return f"❌ 写入失败: {e}"
 
 
+@tool
 def fs_append(filepath: str, content: str) -> str:
     """
     向指定文件追加内容。如果文件不存在会新建。
@@ -106,6 +111,7 @@ def fs_append(filepath: str, content: str) -> str:
         return f"❌ 追加失败: {e}"
 
 
+@tool
 def fs_list(dir_path: str = "") -> str:
     """
     列出 workspace 工作区下的目录和文件结构。
@@ -137,6 +143,7 @@ def fs_list(dir_path: str = "") -> str:
 # 2. 终极执行原语 (Shell Execution)
 # ==========================================
 
+@tool
 def run_shell(command: str, is_background: bool = False) -> str:
     """
     在安全的沙箱工作区执行 CLI 命令。
@@ -208,6 +215,7 @@ def run_shell(command: str, is_background: bool = False) -> str:
         return f"❌ 命令执行失败: {e}"
 
 
+@tool
 def python_execute(code: str) -> str:
     forbidden_keywords = [
         "os.system", "subprocess", "shutil.rmtree",
@@ -284,6 +292,7 @@ import ssl
 from config import ALLOWED_DOMAINS,API_CREDENTIALS
 
 
+@tool
 def call_api(url: str, method: str = "GET", headers_json: str = "{}", body_json: str = "{}") -> str:
     """
     【通用 API 调用工具】用于调用任何 RESTful 接口获取外部数据。
@@ -359,6 +368,7 @@ def call_api(url: str, method: str = "GET", headers_json: str = "{}", body_json:
 # 3. 生命周期与交互 (Lifecycle & Interaction)
 # ==========================================
 
+@tool
 def ask_user(question: str) -> str:
     """
     当遇到模棱两可、缺少关键信息或需要人类做重大决策时，向用户提问。
@@ -369,6 +379,7 @@ def ask_user(question: str) -> str:
     return f"请在对话中直接回复用户：{question}"
 
 
+@tool
 def finish_task(summary: str) -> str:
     """
     【生命周期工具】当任务完全结束，或者你不需要再使用其他工具时，调用此工具来正式结束任务并向用户汇报。
@@ -377,8 +388,8 @@ def finish_task(summary: str) -> str:
     """
     return f"✅ 任务已提交: {summary}"
 
-import datetime
 
+@tool
 def get_current_date() -> str:
     """
     获取当前的系统日期（格式：YYYY-MM-DD）。

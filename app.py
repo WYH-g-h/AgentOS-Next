@@ -2,27 +2,31 @@ import streamlit as st
 import asyncio
 import nest_asyncio
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
-from langgraph.errors import GraphInterrupt
-from graph import app as agent_app
-from core.memory_manager import memory_mgr
-from config import AGENT_CONF,DANGEROUS_TOOLS
+from core.registry import scan_and_load, get
+from config import AGENT_CONF, DANGEROUS_TOOLS
+
+# 1. 启动微内核
+scan_and_load("plugins")
+
+# 2. 初始化引擎与存储
+@st.cache_resource
+def init_system():
+    workspace = get("system.workspace")
+    workspace.init_environment()
+    from core.engine import AgentEngine
+    return AgentEngine(), get("memory.store")
+
+engine, memory_mgr = init_system()
 
 nest_asyncio.apply()
 
 # ==========================================
-# 1. 页面配置与缓存引擎
+# 1. 页面配置
 # ==========================================
 st.set_page_config(page_title="Agent OS", page_icon="🤖", layout="centered")
 st.title("🤖 My Agent OS")
 st.caption("底层引擎：LangGraph + MCP + 文件系统记忆")
 
-
-@st.cache_resource
-def get_engine():
-    return agent_app
-
-
-engine = get_engine()
 
 # 初始化当前会话
 if "session_id" not in st.session_state:
@@ -104,72 +108,44 @@ for msg in st.session_state.chat_history:
 # 4. 接收输入并运行图
 # ==========================================
 
-async def _consume_stream(config, inputs=None):
-    """消费 engine.astream，返回 {response, all_messages}。"""
-    result = {"response": "", "all_messages": []}
-    try:
-        async for event in engine.astream(inputs, stream_mode="values", config=config):
-            if "messages" not in event or not event["messages"]:
-                continue
-            result["all_messages"] = event["messages"]
-            last = event["messages"][-1]
-            if isinstance(last, AIMessage):
-                if last.content:
-                    result["response"] = last.content
-                elif getattr(last, "tool_calls", []):
-                    for tc in last.tool_calls:
-                        if tc["name"] == "finish_task":
-                            result["response"] = tc["args"].get("summary", "")
-    except GraphInterrupt:
-        pass
-    except Exception as e:
-        result["response"] = f"❌ 引擎运行崩溃: {str(e)}"
-        print(f"❌ 引擎运行崩溃: {e}")
-    return result
-
-
 user_query = st.chat_input("请输入你的指令...")
 
 if user_query:
     if not st.session_state.session_id:
         st.session_state.session_id = memory_mgr.create_session()
 
-    config = build_config()
+    config = engine.get_config(st.session_state.session_id)
     with st.chat_message("user"):
         st.write(user_query)
     st.session_state.chat_history.append(HumanMessage(content=user_query))
 
     with st.chat_message("assistant"):
         with st.spinner("Agent 正在思考..."):
-            inputs = {"messages": [HumanMessage(content=user_query)], "steps": 0}
-            run_result = asyncio.run(_consume_stream(config, inputs))
-
-            final_response = run_result["response"]
-            trace_messages = run_result["all_messages"]
-
-            current_state = engine.get_state(config)
-            is_interrupted = bool(current_state.next and "approval" in current_state.next)
+            async def run():
+                # 直接调引擎！
+                async for res in engine.chat_stream(st.session_state.session_id, user_query):
+                    return res
+            res = asyncio.run(run())
+            # 如果图挂了，等审批
+            current_state = engine.graph.get_state(config)
+            is_interrupted = res["status"] == "interrupted" or (current_state.next and "approval" in current_state.next)
 
             if not is_interrupted:
-                if not final_response:
-                    final_response = "（任务执行完毕）"
-                st.write(final_response)
-
-                if not isinstance(st.session_state.chat_history[-1], AIMessage) or \
-                        st.session_state.chat_history[-1].content != final_response:
-                    st.session_state.chat_history.append(AIMessage(content=final_response))
-                memory_mgr.save_session_history(st.session_state.session_id, st.session_state.chat_history)
-                if trace_messages:
-                    memory_mgr.save_execution_trace(st.session_state.session_id, trace_messages)
-
+                st.write(res["response"])
+                st.session_state.chat_history.append(AIMessage(content=res["response"]))
+                st.rerun()
 
 # ==========================================
 # 5. 渲染审批面板（独立于输入）
 # ==========================================
 if st.session_state.session_id:
-    config = build_config()
-    current_state = engine.get_state(config)
+    config = engine.get_config(st.session_state.session_id)
+    current_state = engine.graph.get_state(config)
+
+    # 判断当前图是否挂起在审批节点
     if current_state and current_state.next and "approval" in current_state.next:
+
+        # 找到那条包含危险工具调用的 AI 消息
         last_msg = None
         for msg in reversed(current_state.values["messages"]):
             if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", []):
@@ -181,40 +157,60 @@ if st.session_state.session_id:
         else:
             with st.chat_message("assistant"):
                 st.warning("⚠️ Agent 请求执行危险操作，已被系统强行拦截！")
+
+                # 渲染具体的危险操作
                 for tc in last_msg.tool_calls:
                     if tc["name"] in DANGEROUS_TOOLS:
                         st.code(f"请求执行工具: {tc['name']}\n参数: {tc['args']}", language="json")
 
                 col1, col2 = st.columns(2)
 
+                # 🌟 同意执行
                 with col1:
                     if st.button("✅ 同意执行", key="approve_btn", use_container_width=True):
                         with st.spinner("执行中..."):
-                            resume_result = asyncio.run(_consume_stream(config, None))
-                            if resume_result["response"]:
-                                st.session_state.chat_history.append(AIMessage(content=resume_result["response"]))
-                                memory_mgr.save_session_history(st.session_state.session_id, st.session_state.chat_history)
-                                st.success(resume_result["response"])
+                            async def resume_agent():
+                                async for res in engine.resume(st.session_state.session_id):
+                                    return res
+
+
+                            # 调引擎恢复执行
+                            res = asyncio.run(resume_agent())
+
+                            if res["response"]:
+                                st.session_state.chat_history.append(AIMessage(content=res["response"]))
+                                # 注意：因为 graph 走完了，历史已经在 engine 内部存过了
+                                st.success(res["response"])
                         st.rerun()
 
+                # 🌟 拒绝并中止
                 with col2:
                     if st.button("❌ 拒绝并中止", key="reject_btn", use_container_width=True):
+                        # 1. 构造拒绝的 ToolMessage
                         reject_msgs = []
                         for tc in last_msg.tool_calls:
                             reject_msgs.append(ToolMessage(
                                 content="❌ 人类拒绝了该高危操作。请直接放弃执行并告知用户。",
                                 tool_call_id=tc["id"]
                             ))
-                        engine.update_state(config, {"messages": reject_msgs})
 
+                        # 2. 强行把拒绝消息注入图中，打断挂起状态
+                        engine.graph.update_state(config, {"messages": reject_msgs})
+
+                        # 3. UI 侧同步记录一条系统提示
                         reject_note = AIMessage(content="❌ [系统] 你拒绝了高危操作，Agent 已中止。")
                         st.session_state.chat_history.append(reject_note)
-                        memory_mgr.save_session_history(st.session_state.session_id, st.session_state.chat_history)
 
+                        # 4. 调引擎恢复执行（这会触发图继续向下走，让大模型接收拒绝消息）
                         with st.spinner("处理中..."):
-                            reject_result = asyncio.run(_consume_stream(config, None))
-                            if reject_result["response"]:
-                                st.session_state.chat_history.append(AIMessage(content=reject_result["response"]))
-                                memory_mgr.save_session_history(st.session_state.session_id, st.session_state.chat_history)
-                                st.info(reject_result["response"])
+                            async def resume_reject():
+                                async for res in engine.resume(st.session_state.session_id):
+                                    return res
+
+
+                            res = asyncio.run(resume_reject())
+
+                            if res["response"]:
+                                st.session_state.chat_history.append(AIMessage(content=res["response"]))
+                                st.info(res["response"])
                         st.rerun()

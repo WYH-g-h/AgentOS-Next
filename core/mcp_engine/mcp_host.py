@@ -1,12 +1,11 @@
 from pydantic import create_model
 from langchain_core.tools import StructuredTool
-import asyncio
 import os
 import json
 from config import MCP_REGISTRY_FILE,IS_CLOUD
 
 #双client
-from core.mcp.mcp_client import mcp_client_instance
+from core.mcp_engine.mcp_client import mcp_client_instance
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
 _standard_tools_cache = None
@@ -19,6 +18,7 @@ def get_custom_tools():
     """获取当前激活的工具，并转换成大模型能用的异步格式"""
     res = send_mcp_request({"action": "list_tools"})
     if res.get("status") != "success":
+        print(f"  -> ❌ [MCP Host] 获取工具失败: {res.get('result')}")  # 🌟 加上这句
         return []
 
     lc_tools = []
@@ -89,12 +89,6 @@ async def get_external_plugins_tools():
         print(f"  -> [MCP Host] 拉取外部插件工具失败: {e}")
         return []
 
-async def ensure_external_tools():
-    """惰性加载外部插件工具，协程安全，只在首次 await 时真正拉取。"""
-    global _standard_tools_cache
-    if _standard_tools_cache is None:
-        _standard_tools_cache = await get_external_plugins_tools()
-    return _standard_tools_cache
 
 def get_all_active_tools(user_query: str = ""):
     """

@@ -1,7 +1,9 @@
 import json
 from config import MCP_REGISTRY_FILE
 import os
+from core.registry import tool
 
+@tool
 def mcp_list_plugins() -> str:
     """
     列出当前系统中已登记的所有外部 MCP 插件。
@@ -18,7 +20,7 @@ def mcp_list_plugins() -> str:
     except Exception as e:
         return f"读取插件库失败: {e}"
 
-
+@tool
 def mcp_install_plugin(name: str, command: str, args_json: str) -> str:
     """
     登记并安装一个新的外部 MCP 插件。登记后需要重启系统才能真正加载。

@@ -1,18 +1,21 @@
 import os
 import tiktoken
+import hashlib
 from langchain_core.messages import SystemMessage,HumanMessage,AIMessage,ToolMessage
 from config import MEMORY_DIR,AGENT_CONF
-import hashlib
 
-from core.skill_router import skill_router
 
 TOOL_CALL_PREFIX = "[调用工具 "
 TOOL_RESULT_MARK = "\n执行结果: "
+
 class ContextManager:
-    def __init__(self):
+    # 上下文打包
+    def __init__(self,workspace,skill_router):
         # 动态分配窗口大小
         self.max_history_tokens = AGENT_CONF["history_token_budget"]
         self.encoding = tiktoken.get_encoding('cl100k_base')
+        self.workspace = workspace
+        self.skill_router = skill_router
         self._sys_cache_key = None
         self._sys_cache_msg = None
         self._sys_cache_tokens = 0
@@ -22,7 +25,7 @@ class ContextManager:
             return 0
         if isinstance(text, list):
             text = " ".join(
-                str(block.get("text", "")) if isinstance(block, dict) else str(block)
+                str(block.get("tests", "")) if isinstance(block, dict) else str(block)
                 for block in text
             )
         return len(self.encoding.encode(str(text)))
@@ -50,30 +53,21 @@ class ContextManager:
     def _build_system_message(self) -> tuple[SystemMessage, int]:
         """构造系统提示词 + 返回 token 数；命中缓存则直接复用。"""
         sys_prompt = AGENT_CONF["system_prompt"]
-        index_mtime = 0.0
-        index_path = os.path.join(MEMORY_DIR, "index.md")
-        # 加记忆根索引
         if AGENT_CONF["inject_memory_index"]:
-            try:
-                if os.path.exists(index_path):
-                    index_mtime = os.path.getmtime(index_path)
-                    with open(index_path, 'r', encoding='utf-8') as f:
-                        index_content = f.read()
-                    # 索引截断
-                    if len(index_content) > AGENT_CONF["index_max_chars"]:
-                        index_content = index_content[:AGENT_CONF["index_max_chars"]] + \
-                                        "\n\n...[总目录过长，已截断。如需更多细节，请读取具体分类下的子 index.md]..."
-                    sys_prompt += f"\n\n【当前记忆库全局总目录】\n{index_content}\n（注意：以上只是目录，若要查看详细内容，请调用 `fs_read` 读取具体文件）"
-            except Exception as e:
-                print(f"  -> ⚠️ [大管家] 注入记忆索引失败: {e}")
+            # 加入根索引
+            index_content = self.workspace.read_index()
+            if index_content:
+                if len(index_content) > AGENT_CONF["index_max_chars"]:
+                    index_content = index_content[:AGENT_CONF["index_max_chars"]] + "\n\n...[总目录过长，已截断]..."
+                sys_prompt += f"\n\n【当前记忆库全局总目录】\n{index_content}\n（注意：以上只是目录，若要查看详细内容，请调用 `fs_read` 读取具体文件）"
         # 加技能元数据
-        skills_prompt = skill_router.get_metadata_prompt()
+        skills_prompt = self.skill_router.get_metadata_prompt()
         if skills_prompt:
             sys_prompt += skills_prompt
 
         # 缓存 key：提示词本体 + index.md mtime + 技能元数据哈希
         skills_hash = hashlib.md5((skills_prompt or "").encode("utf-8")).hexdigest()
-        key = (AGENT_CONF["system_prompt"], index_mtime, skills_hash)
+        key = (AGENT_CONF["system_prompt"],  skills_hash)
 
         if key == self._sys_cache_key:
             return self._sys_cache_msg, self._sys_cache_tokens
@@ -84,7 +78,7 @@ class ContextManager:
 
         msg = SystemMessage(content=sys_prompt)
         self._sys_cache_key, self._sys_cache_msg, self._sys_cache_tokens = key, msg, tokens
-        return msg, tokens
+        return self._sys_cache_msg, self._sys_cache_tokens
 
     def pack_for_agent(self, messages: list) -> list:
         """供去掉 Manager 节点后的 Agent 直接调用"""
@@ -148,6 +142,3 @@ class ContextManager:
 
         return packed_messages
 
-
-
-context_mgr = ContextManager()
