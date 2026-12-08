@@ -38,6 +38,7 @@ class MemoryStore:
     def create_session(self, name="新对话") -> str:
         """创建一个新会话，返回它的 UUID"""
         session_id = str(uuid.uuid4())
+        os.makedirs(self.sessions_dir, exist_ok=True)
         filepath = os.path.join(self.sessions_dir, f"{session_id}.json")
         data = {"name": name, "history": []}
         with open(filepath, 'w', encoding='utf-8') as f:

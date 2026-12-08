@@ -6,11 +6,16 @@ import pkgutil
 import sys
 import os
 import inspect
+import threading
+
+from core.logger import log
+
 
 _SERVICES = {}
 _INSTANCES = {}
 ALL_TOOLS_REGISTRY = {}
 _has_scanned = False
+_get_lock = threading.Lock()
 
 # 扫描
 def scan_and_load(package_name: str):
@@ -37,13 +42,26 @@ def scan_and_load(package_name: str):
 
 
 # 装饰器
-def service(key: str):
-    """装饰器：将函数或类自动注册为该键的工厂"""
-    def decorator(factory):
-        _SERVICES[key] = factory
-        return factory
-    return decorator
+def service(key: str, override: bool = False):
+    """
+    装饰器：将函数或类自动注册为该键的工厂。
+    :param override: 默认 False。如果为 True，则允许覆盖已存在的同名服务。
+    """
 
+    def decorator(factory):
+        if key in _SERVICES:
+            if override:
+                _SERVICES[key] = factory
+                log.info(f"🔄 [Registry] 服务 '{key}' 已被新插件显式覆盖。")
+            else:
+                log.warning(f"🛡️ [Registry] 拦截覆盖：服务 '{key}' 已存在。如需覆盖请设置 override=True。")
+        else:
+            _SERVICES[key] = factory
+            log.info(f"🔌 [Registry] 已加载服务: {key}")
+
+        return factory
+
+    return decorator
 def tool(func):
     """MCP 工具装饰器"""
     sig = inspect.signature(func)
@@ -74,14 +92,18 @@ def tool(func):
 
 # 获取服务实例
 def get(key: str):
-    """按键获取服务实例。"""
     if key in _INSTANCES:
         return _INSTANCES[key]
 
-    factory = _SERVICES.get(key)
-    if factory is None:
-        raise KeyError(f"❌ [Registry] 尝试获取未注册的服务: {key}")
+    with _get_lock:  # 🌟 加锁保证线程安全
+        # 双重检查（防止在等锁的时候，别的线程已经初始化完了）
+        if key in _INSTANCES:
+            return _INSTANCES[key]
 
-    instance = factory()
-    _INSTANCES[key] = instance
-    return instance
+        factory = _SERVICES.get(key)
+        if factory is None:
+            raise KeyError(f"❌ [Registry] 尝试获取未注册的服务: {key}")
+
+        instance = factory()
+        _INSTANCES[key] = instance
+        return instance

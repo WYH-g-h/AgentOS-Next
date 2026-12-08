@@ -8,10 +8,8 @@ from core.registry import scan_and_load,ALL_TOOLS_REGISTRY
 def main():
     # 1. 启动时发现所有工具
     scan_and_load('mcp_servers')
-    print("MCP Server 已启动，等待指令...", file=sys.stderr)
-    # 🌟 加一句调试，看看子进程到底扫到了几个
-    print(f"[Debug] 工具扫描完毕！共发现 {len(ALL_TOOLS_REGISTRY)} 个本地工具。", file=sys.stderr)
-
+    print(f"[Debug] 子进程工具扫描完毕！共发现{len(ALL_TOOLS_REGISTRY)}个工具。", file=sys.stderr)
+    print("[MCP Server] 已就绪，等待指令...", file=sys.stderr)
     # 2. 主循环
     for line in sys.stdin:
         line = line.strip()

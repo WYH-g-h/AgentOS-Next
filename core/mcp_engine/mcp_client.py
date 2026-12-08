@@ -5,12 +5,13 @@ import sys
 import atexit
 import threading
 import concurrent.futures
-from config import BASE_DIR
+from config import BASE_DIR,TIME_LIMIT
+from core.logger import log
 
 
 env = os.environ.copy()
-sensitive_keys = ["GITHUB_TOKEN", "WEATHER_API_KEY", "DEEPSEEK_API_KEY"] # 以及所有不想让 Agent 看到的东西
-for key in sensitive_keys:
+from config import SENSITIVE_KEYS
+for key in SENSITIVE_KEYS:
     env.pop(key, None)
 env["PYTHONIOENCODING"] = "utf-8"
 CORE_DIR=os.path.join(BASE_DIR,'core')
@@ -24,18 +25,18 @@ class MCPClient:
         self.start_server()
 
     def _recover(self, reason: str):
-        print(f"[MCP Client] 触发恢复：{reason}，正在重启 MCP Server...")
         try:
             self.shutdown()
         except Exception:
             pass
         self.start_server()
+        log.error(f"[MCP Client] 工具执行超时（{TIME_LIMIT}s），已重启 MCP Server")
 
     def start_server(self):
         project_root = BASE_DIR
         server_script=os.path.join(CORE_DIR,'mcp_engine','mcp_server.py')
         env["PYTHONPATH"] = project_root + os.pathsep + env.get("PYTHONPATH", "")
-        print(f"[MCP Client] 正在启动子进程: {server_script}")
+        log.info(f"[MCP Client] 正在启动子进程: {server_script}")
         self.process= subprocess.Popen(
             [sys.executable,server_script],
             stdin=subprocess.PIPE,
@@ -64,14 +65,14 @@ class MCPClient:
                     if not response_str:
                         return {"status": "error", "result": "MCP Server 返回空数据（可能已崩溃）"}
                     while not response_str.strip().startswith("{"):
-                        print(f"[警告] 丢弃管道垃圾数据: {response_str.strip()}")
+                        log.warning(f"[警告] 丢弃管道垃圾数据: {response_str.strip()}")
                         response_str = self.process.stdout.readline()
                         if not response_str:
                             return {"status": "error", "result": "MCP Server 管道彻底断裂"}
                     try:
                         return json.loads(response_str)
                     except json.JSONDecodeError:
-                        print(f"[警告] 拦截到非 JSON 输出: {response_str.strip()}")
+                        log.warning(f"[警告] 拦截到非 JSON 输出: {response_str.strip()}")
                         return {"status": "error", "result": f"MCP Server 输出格式错误。请检查是否误用了 print。"}
                 except Exception as e:
                     return {"status": "error", "result": f"MCP通信异常: {str(e)}"}

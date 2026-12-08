@@ -3,6 +3,8 @@ from langchain_core.tools import StructuredTool
 import os
 import json
 from config import MCP_REGISTRY_FILE,IS_CLOUD
+from core.logger import log
+import typing
 
 #双client
 from core.mcp_engine.mcp_client import mcp_client_instance
@@ -18,7 +20,7 @@ def get_custom_tools():
     """获取当前激活的工具，并转换成大模型能用的异步格式"""
     res = send_mcp_request({"action": "list_tools"})
     if res.get("status") != "success":
-        print(f"  -> ❌ [MCP Host] 获取工具失败: {res.get('result')}")  # 🌟 加上这句
+        log.error(f"  -> ❌ [MCP Host] 获取工具失败: {res.get('result')}")
         return []
 
     lc_tools = []
@@ -28,13 +30,27 @@ def get_custom_tools():
         required = t["parameters"].get("required", [])
 
         for p_name, p_info in props.items():
-            type_map = {"string": str, "integer": int, "number": float, "boolean": bool}
+            # 1. 完善基础类型映射
+            type_map = {
+                "string": str,
+                "integer": int,
+                "number": float,
+                "boolean": bool,
+                "array": list,
+                "object": dict
+            }
             py_type = type_map.get(p_info.get("type"), str)
+
+            # 2. 区分必填和选填
             if p_name in required:
                 fields[p_name] = (py_type, ...)
             else:
                 server_default = p_info.get("default", None)
-                fields[p_name] = (py_type, server_default)
+                # 如果默认值是 None，把类型变成 Optional（允许 None）
+                if server_default is None:
+                    fields[p_name] = (typing.Optional[py_type], None)
+                else:
+                    fields[p_name] = (py_type, server_default)
 
         ArgsSchema = create_model(f"{t['name']}_args", **fields) if fields else None
 
@@ -74,25 +90,25 @@ async def get_external_plugins_tools():
             if not servers_config:
                 return []
     except Exception as e:
-        print(f"  -> [MCP Host] 读取插件注册表失败: {e}")
+        log.error(f"  -> [MCP Host] 读取插件注册表失败: {e}")
         return []
 
-    print(f"  -> [MCP Host] 检测到 {len(servers_config)} 个外部插件，正在连接...")
+    log.info(f"  -> [MCP Host] 检测到 {len(servers_config)} 个外部插件，正在连接...")
     client = MultiServerMCPClient(servers_config)
 
     try:
         tools = await client.get_tools()
-        print(f"  -> [MCP Host] 拉取到 {len(tools)} 个外部工具并已缓存。")
+        log.info(f"  -> [MCP Host] 拉取到 {len(tools)} 个外部工具并已缓存。")
         _standard_tools_cache = tools
         return tools
     except Exception as e:
-        print(f"  -> [MCP Host] 拉取外部插件工具失败: {e}")
+        log.error(f"  -> [MCP Host] 拉取外部插件工具失败: {e}")
         return []
 
 
 def get_all_active_tools(user_query: str = ""):
     """
-    🌟 终极合并接口：彻底放弃语义路由，把所有的工具（本地+外部）直接给大模型。
+    终极合并接口：彻底放弃语义路由，把所有的工具（本地+外部）直接给大模型。
     """
     custom_tools = get_custom_tools()
     # 外部工具交给调用方 await ensure_external_tools() 后再合并
@@ -103,8 +119,7 @@ def get_all_active_tools(user_query: str = ""):
 
     # 合并工具列表
     active_tools = custom_tools + valid_standard_tools
-    print(
-        f"  -> [MCP Host] 本轮共装载了 {len(active_tools)} 个工具（本地 {len(custom_tools)} + 外部 {len(valid_standard_tools)}）")
+    log.info(f"  -> [MCP Host] 本轮共装载了 {len(active_tools)} 个工具（本地 {len(custom_tools)} + 外部 {len(valid_standard_tools)}）")
 
     if not IS_CLOUD:
         blocked_for_local = ["mcp_install_plugin", "mcp_list_plugins", "run_shell"]

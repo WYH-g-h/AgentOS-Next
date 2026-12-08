@@ -2,7 +2,8 @@ import os
 import tiktoken
 import hashlib
 from langchain_core.messages import SystemMessage,HumanMessage,AIMessage,ToolMessage
-from config import MEMORY_DIR,AGENT_CONF
+from config import AGENT_CONF
+from core.logger import log
 
 
 TOOL_CALL_PREFIX = "[调用工具 "
@@ -44,7 +45,7 @@ class ContextManager:
             has_result = TOOL_RESULT_MARK in content
 
             if has_result and not has_call:
-                print(f"  -> 🧹 [大管家] 丢弃孤立工具结果: {content[:60]}...")
+                log.info(f"  -> 🧹 [大管家] 丢弃孤立工具结果: {content[:60]}...")
                 continue
             cleaned.append(msg)
 
@@ -74,7 +75,7 @@ class ContextManager:
         # 本地防爆
         tokens = self._count_tokens(sys_prompt)
         if tokens > AGENT_CONF["prompt_limit"]:
-            print(f"  -> ⚠️ [警告] 系统提示词过长 ({tokens} tokens)，可能导致本地模型爆显存！")
+            log.warning(f"  -> ⚠️ [警告] 系统提示词过长 ({tokens} tokens)，可能导致本地模型爆显存！")
 
         msg = SystemMessage(content=sys_prompt)
         self._sys_cache_key, self._sys_cache_msg, self._sys_cache_tokens = key, msg, tokens
@@ -137,8 +138,7 @@ class ContextManager:
         # 审计日志：系统 + 历史 + 最新一条
         latest_tokens = self._count_tokens(getattr(latest, "content", ""))
         final_tokens = sys_tokens + history_tokens_used + latest_tokens
-        print(
-            f"  -> [大管家] 上下文打包完成。共 {final_tokens} tokens（系统 {sys_tokens} + 历史 {history_tokens_used} + 最新 {latest_tokens}）")
+        log.info(f"  -> [大管家] 上下文打包完成。共 {final_tokens} tokens（系统 {sys_tokens} + 历史 {history_tokens_used} + 最新 {latest_tokens}）")
 
         return packed_messages
 

@@ -15,8 +15,6 @@ WORKSPACE_DIR = os.environ.get(
 )
 WORKSPACE_DIR = os.path.abspath(WORKSPACE_DIR)
 os.makedirs(WORKSPACE_DIR, exist_ok=True)
-
-
 # 定义记忆文件夹
 MEMORY_DIR=os.path.join(WORKSPACE_DIR,"memory")
 # 分区定义
@@ -31,53 +29,12 @@ MCP_REGISTRY_FILE = os.path.join(MEMORY_DIR, "mcp_registry.json")   # 外部mcp�
 OUTPUTS_DIR = os.path.join(WORKSPACE_DIR, "outputs")        # 产出
 
 
-# 命令黑名单
-DANGEROUS_PATTERNS = [
-    r"rm\s+-rf",        # Linux 删库
-    r"mkfs",            # 格式化
-    r"dd\s+if=",        # 磁盘读写
-    r"del\s+/[fsq]",    # Windows 强力删除
-    r"format\s+[a-zA-Z]:", # 格式化 C 盘
-    r"shutdown",        # 关机
-    r"taskkill",        # 杀进程（视情况而定，如果是系统进程很危险）
-    r"reg\s+delete",    # 删注册表
-    r":\(\)\s*\{\s*:\|:&\s*\};:", # 著名的 fork 炸弹
-]
-# 命令白名单
-ALLOWED_COMMANDS = [
-    "dir", "ls", "start", "echo", "type",
-    "cat", "mkdir", "copy", "move",
-    "git", "npm", "node" ,"curl", "tar", "unzip",
-    "findstr",
-]
-
-
-# API 安全白名单
-ALLOWED_DOMAINS=[
-    "api.github.com",
-    "api.weather.com",
-    "api.openai.com",
-    "restapi.amap.com",
-    "api.tencentcloudapi.com",
-]
-
-GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
-WEATHER_API_KEY = os.getenv("WEATHER_API_KEY", "")
-# 安全凭证映射表：按域名隔离，不在提示词中暴露
-API_CREDENTIALS = {}
-# 只有当系统里确实配置了该环境变量时，才把它加入映射表
-if GITHUB_TOKEN:
-    API_CREDENTIALS["api.github.com"] = {"Authorization": f"Bearer {GITHUB_TOKEN}"}
-if WEATHER_API_KEY:
-    API_CREDENTIALS["api.weather.com"] = {"X-API-KEY": WEATHER_API_KEY}
-
-
 # 工具运行时上限
 TIME_LIMIT=30
 
 # 危险工具列表
 DANGEROUS_TOOLS = ["run_shell", "mcp_install_plugin", "python_execute", "call_api"]
-
+SENSITIVE_KEYS = ["GITHUB_TOKEN", "WEATHER_API_KEY", "DEEPSEEK_API_KEY"]
 
 # 提示词
 PROMPTS = {
@@ -120,15 +77,14 @@ PROMPTS = {
 # 开关
 #IS_CLOUD = False
 IS_CLOUD = os.environ.get("USE_CLOUD_MODEL", "true").lower() == "true"
-
 # 模式强度配置字典
 MODE_CONFIG = {
     "cloud": {
-        "history_token_budget": 12000,                  # 上下文token预算
+        "history_token_budget": 100000,                  # 上下文token预算
         "inject_memory_index": True,                    # 是否注入全局记忆索引
         "index_max_chars": 1000,                        # 索引最大字符截断限制
         "max_tools_per_turn": 15,                       # 单论最大工具调用限制
-        "tool_output_limit": 4000,                      # 单次工具返回限制
+        "tool_output_limit": 15000,                      # 单次工具返回限制
         "system_prompt":PROMPTS["system_prompt"],       # 系统提示词
         "recursion_limit": 60,                          # langgraph最大递归步数
         "prompt_limit": 4000,                           # 系统提示词 token 警告阈值
@@ -144,11 +100,9 @@ MODE_CONFIG = {
         "prompt_limit":1000,
     }
 }
-
 # 获取当前生效的配置
 CURRENT_MODE = "cloud" if IS_CLOUD else "local"
 AGENT_CONF = MODE_CONFIG[CURRENT_MODE]
-
 
 
 

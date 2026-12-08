@@ -24,8 +24,12 @@ class AgentEngine:
         yield await self._run_graph(config, inputs)
 
     async def resume(self, session_id: str):
-        """审批恢复（同意或拒绝后调用）"""
         config = self.get_config(session_id)
+
+        current_state = self.graph.get_state(config)
+        if not current_state.next or "approval" not in current_state.next:
+            yield {"status": "error", "response": "❌ 当前图并未处于等待审批状态，拒绝恢复。", "all_messages": []}
+            return
         yield await self._run_graph(config, None)
 
     async def _run_graph(self, config, inputs):

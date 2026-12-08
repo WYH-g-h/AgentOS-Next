@@ -6,6 +6,7 @@ from config import (
     MEM_AGENT_DIR, MEM_AGENT_SKILLS, MEM_AGENT_MEMS, MEM_AGENT_LESSONS,
     OUTPUTS_DIR, MCP_REGISTRY_FILE
 )
+from core.logger import log
 
 class LocalFileWorkspace:
     def __init__(self):
@@ -15,7 +16,7 @@ class LocalFileWorkspace:
 
     def init_environment(self):
         """【原 bootstrap 职责】初始化工作区环境"""
-        print("  -> 📁 [Workspace] 正在初始化本地文件工作区...")
+        log.info("  -> 📁 [Workspace] 确保工作区目录与基础文件就绪...")
         self._init_directories()
         self._init_basic_files()
         self._sync_seed_skills()
@@ -67,7 +68,9 @@ class LocalFileWorkspace:
             OUTPUTS_DIR,
         ]
         for d in dirs:
-            os.makedirs(d, exist_ok=True)
+            if not os.path.exists(d):
+                os.makedirs(d, exist_ok=True)
+                log.info(f"  -> 📁 [Workspace] 创建目录: {d}")
 
     def _init_basic_files(self):
         """物理兜底：只建默认的数据文件（如果不存在才创建，绝不覆盖已有内容）"""
@@ -100,10 +103,12 @@ class LocalFileWorkspace:
                 os.makedirs(os.path.dirname(filepath), exist_ok=True)
                 with open(filepath, 'w', encoding='utf-8') as f:
                     f.write(default_content)
+                    log.info(f"  -> 📁 [Workspace] 初始化索引文件: {filepath}")
 
         if not os.path.exists(MCP_REGISTRY_FILE):
             with open(MCP_REGISTRY_FILE, "w", encoding="utf-8") as f:
                 json.dump({}, f, ensure_ascii=False, indent=2)
+                log.info(f"  -> 📁 [Workspace] 初始化官方mcp注册表")
 
     def _sync_seed_skills(self):
         """将代码库根目录的种子技能库，增量同步到工作区（只补缺，不覆盖）"""
@@ -119,6 +124,6 @@ class LocalFileWorkspace:
             if os.path.isdir(src_skill) and not os.path.exists(dst_skill):
                 try:
                     shutil.copytree(src_skill, dst_skill)
-                    print(f"  -> 🌱 [记忆库] 已注入种子技能: {skill_name}")
+                    log.info(f"  -> 🌱 [记忆库] 已注入种子技能: {skill_name}")
                 except Exception as e:
-                    print(f"  -> ⚠️ [记忆库] 注入种子技能 {skill_name} 失败: {e}")
+                    log.warning(f"  -> ⚠️ [记忆库] 注入种子技能 {skill_name} 失败: {e}")

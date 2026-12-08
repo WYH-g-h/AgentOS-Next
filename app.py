@@ -6,7 +6,10 @@ from core.registry import scan_and_load, get
 from config import AGENT_CONF, DANGEROUS_TOOLS
 
 # 1. 启动微内核
-scan_and_load("plugins")
+# 1. 先加载基础原生
+import plugins
+# 2. 再加载外部插件（此时外部如果有同名，会直接顶替掉）
+#scan_and_load("plugins.external_plugins")
 
 # 2. 初始化引擎与存储
 @st.cache_resource
@@ -165,7 +168,7 @@ if st.session_state.session_id:
 
                 col1, col2 = st.columns(2)
 
-                # 🌟 同意执行
+                # 同意执行
                 with col1:
                     if st.button("✅ 同意执行", key="approve_btn", use_container_width=True):
                         with st.spinner("执行中..."):
@@ -183,7 +186,7 @@ if st.session_state.session_id:
                                 st.success(res["response"])
                         st.rerun()
 
-                # 🌟 拒绝并中止
+                # 拒绝并中止
                 with col2:
                     if st.button("❌ 拒绝并中止", key="reject_btn", use_container_width=True):
                         # 1. 构造拒绝的 ToolMessage
