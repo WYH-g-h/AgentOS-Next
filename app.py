@@ -6,10 +6,7 @@ from core.registry import scan_and_load, get
 from config import AGENT_CONF, DANGEROUS_TOOLS
 
 # 1. 启动微内核
-# 1. 先加载基础原生
-import plugins
-# 2. 再加载外部插件（此时外部如果有同名，会直接顶替掉）
-#scan_and_load("plugins.external_plugins")
+scan_and_load("plugins")
 
 # 2. 初始化引擎与存储
 @st.cache_resource

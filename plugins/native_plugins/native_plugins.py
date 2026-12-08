@@ -11,8 +11,9 @@ from core.native.skill_router import SkillRouter
 from core.native.context_manager import ContextManager
 from core.native.memory_store import MemoryStore
 from core.native.graph_builder import build_react_graph
-from core.native.sandbox import LocalSandbox
 from core.native.env_provider import EnvProvider
+from core.native.sandbox import LocalSandbox
+
 
 @service("system.workspace")
 def build_workspace():
@@ -66,11 +67,10 @@ def build_external_loader():
 def build_graph():
     return build_react_graph()
 
-@service("system.sandbox")
-def build_sandbox():
-    return LocalSandbox()
-
-
 @service("system.env")
 def build_env_provider():
     return EnvProvider()
+
+@service("system.sandbox")
+def build_sandbox():
+    return LocalSandbox()

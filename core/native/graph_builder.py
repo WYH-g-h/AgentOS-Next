@@ -5,7 +5,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langchain_core.messages import ToolMessage, AIMessage
 from langgraph.checkpoint.memory import MemorySaver
-from core.registry import get
+from core.registry import get,trigger_hook
 from config import AGENT_CONF, DANGEROUS_TOOLS
 from core.logger import log
 
@@ -18,6 +18,9 @@ class AgentState(TypedDict):
 def build_react_graph():
     async def agent_node(state: AgentState):
         log.info("\n[🤖 主代理] 正在思考...")
+
+        # 埋点 1：模型思考前
+        await trigger_hook("before_llm", state=state)
 
         external_loader = get("tool.external_loader")
         await external_loader()  # 首次真正加载外部插件
@@ -33,11 +36,14 @@ def build_react_graph():
         # 用安全打包后的上下文去请求
         response = await dynamic_llm.ainvoke(safe_messages)
 
+        # 埋点 2：模型回答后，图走向判断前
+        await trigger_hook("after_llm", response=response, state=state)
+
         if getattr(response, "tool_calls", []):
             for tc in response.tool_calls:
                 log.info(f"  -> 🎯 决定调用工具: {tc['name']}，参数: {tc['args']}")
         else:
-            print(f"  -> 💬 决定直接回答。")
+            log.info("  -> 💬 决定直接回答。")
 
         return {
             "messages": [response],
@@ -59,11 +65,9 @@ def build_react_graph():
         last_msg = state["messages"][-1]
         outputs = []
 
-        # 1. 获取工具和沙箱
+        # 1. 获取工具列表
         active_tools = get("tool.provider")
         tool_map = {t.name: t for t in active_tools}
-
-        sandbox = get("system.sandbox")
 
         max_tools = AGENT_CONF["max_tools_per_turn"]
         output_limit = AGENT_CONF["tool_output_limit"]
@@ -77,6 +81,7 @@ def build_react_graph():
             tool_id = tool_call["id"]
             args = tool_call["args"]
 
+            # 空工具名校验
             if not tool_name or not str(tool_name).strip():
                 outputs.append(ToolMessage(
                     content="⚠️ 工具名为空，请重新选择要调用的工具。",
@@ -85,56 +90,51 @@ def build_react_graph():
                 continue
 
             # ==========================================
-            # 🌟 核心 1：沙箱前置拦截（安全防线）
+            # 核心 1：触发前置钩子（包含原生沙箱与凭证注入）
             # ==========================================
-            if sandbox:
-                denied_reason = sandbox.confine(tool_name, args)
-                if denied_reason:
-                    log.warning(f"  -> 🛡️ [沙箱拦截] {tool_name} 被拦截: {denied_reason}")
-                    outputs.append(ToolMessage(
-                        content=f"❌ [沙箱拦截] {denied_reason}",
-                        tool_call_id=tool_id
-                    ))
-                    continue  # 直接跳过执行，返回拦截信息
+            # 如果任何一个钩子（如沙箱）返回了拦截字符串，或者对 args 进行了修改（如注入 Token），都在这一步完成。
+            intercept_result = await trigger_hook("before_tool", tool_name=tool_name, args=args)
+
+            if intercept_result:
+                # 只要拦截结果不是 None，直接阻断，不再执行工具
+                log.warning(f"  -> 🛡️ [钩子拦截] {tool_name}: {intercept_result}")
+                outputs.append(ToolMessage(content=str(intercept_result), tool_call_id=tool_id))
+                continue
 
             # ==========================================
-            # 🌟 核心 2：API 凭证动态注入（针对 call_api）
-            # ==========================================
-            if tool_name == "call_api" and sandbox:
-                parsed_url = urllib.parse.urlparse(args.get("url", ""))
-                domain = parsed_url.netloc
-                headers = json.loads(args.get("headers_json", "{}"))
-                # 沙箱注入 Token 并回写参数
-                headers = sandbox.inject_credentials(domain, headers)
-                args["headers_json"] = json.dumps(headers)
-
-            # ==========================================
-            # 🌟 核心 3：工具执行与后置格式化
+            # 核心 2：工具执行与后置钩子
             # ==========================================
             if tool_name in tool_map:
                 tool = tool_map[tool_name]
                 try:
-                    # 执行工具
+                    # 执行工具（此时 args 已经是经过前置钩子处理后的安全参数）
                     result = await tool.ainvoke(args)
                     result_str = str(result)
 
-                    # 长度截断
+                    # 长度截断防爆
                     if len(result_str) > output_limit:
                         result_str = result_str[:output_limit] + "\n\n...[工具输出过长，已强制截断]..."
 
-                    # 沙箱后置格式化（统一加 ✅ 或错误处理）
-                    formatted_result = sandbox.format_output(tool_name, result_str) if sandbox else result_str
+                    # 触发后置钩子（可用于格式化、日志审计、脱敏等）
+                    await trigger_hook("after_tool", tool_name=tool_name, args=args, result=result_str)
+
+                    # 给模型返回标准格式的结果（如果你有专门的 format 钩子，这里可以直接返回 result_str）
+                    formatted_result = f"✅ 执行成功:\n{result_str}"
 
                 except Exception as e:
-                    # 捕获工具抛出的原生异常（如 TimeoutError, PermissionError 等）
+                    # 触发异常钩子
+                    await trigger_hook("on_tool_error", tool_name=tool_name, error=str(e))
                     log.error(f"  -> ❌ [工具执行失败] {tool_name}: {e}")
                     formatted_result = f"❌ [工具执行失败] {str(e)}"
 
                 outputs.append(ToolMessage(content=formatted_result, tool_call_id=tool_id))
+
             else:
                 outputs.append(ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id))
 
-        # 3. 处理被截断的工具调用
+        # ==========================================
+        # 3. 处理被系统强行截断的调用
+        # ==========================================
         if dropped_tool_calls:
             log.warning(f"  -> ⚠️ [系统] 拦截了 {len(dropped_tool_calls)} 个调用。")
             for tc in dropped_tool_calls:
@@ -143,13 +143,15 @@ def build_react_graph():
                     tool_call_id=tc["id"]
                 ))
 
-        return {"messages": outputs, "repeat_count": _calc_repeat_count(state["messages"] + outputs)}
+        # 返回执行结果和防死循环计数
+        return {"messages": outputs,
+                "repeat_count": _calc_repeat_count(state["messages"] + outputs)
+                }
 
     def approval_node(state: AgentState):
         """空节点：仅用于让图在 interrupt_before 处挂起，等待人类审批。"""
         log.info("\n[⏸️ 审批节点] 图已挂起，等待前端人类审批...")
         return {}
-
 
     def should_continue(state: AgentState):
         messages = state["messages"]
@@ -157,31 +159,17 @@ def build_react_graph():
         current_steps = state.get("steps", 0)
         repeat_count = state.get("repeat_count", 0)
 
-        # 1. 步数硬限制
         if current_steps > 15:
             log.warning("⚠️ [系统] 触发最大步数限制，强制停止。")
             return "end"
 
         if getattr(last_msg, "tool_calls", []):
-            # 2. 防复读机（允许失败重试 1 次，重复达 2 次才杀）
-            if len(messages) >= 3:
-                prev_tool_call_msg = None
-                for i in range(len(messages) - 2, -1, -1):
-                    if isinstance(messages[i], AIMessage) and getattr(messages[i], "tool_calls", None):
-                        prev_tool_call_msg = messages[i]
-                        break
+            # 🌟 直接使用 tools_node 算好的 repeat_count
+            if repeat_count >= 2:
+                # 如果连续两次一模一样，说明模型卡死了
+                log.warning("⚠️ [系统] 检测到复读机，强制停止。")
+                return "end"
 
-                if prev_tool_call_msg:
-                    curr_calls = sorted([(tc["name"], str(tc["args"])) for tc in last_msg.tool_calls])
-                    prev_calls = sorted([(tc["name"], str(tc["args"])) for tc in prev_tool_call_msg.tool_calls])
-
-                    if curr_calls == prev_calls:
-                        if repeat_count >= 2:
-                            log.warning("⚠️ [系统] 重复调用相同工具/参数已达 2 次，强制停止。")
-                            return "end"
-                        log.info("  -> 🔁 [系统] 检测到重复调用，本次放行（已重复 %d 次）。" % repeat_count)
-
-            # 3. 高危优先级最高
             has_dangerous = any(tc["name"] in DANGEROUS_TOOLS for tc in last_msg.tool_calls)
             has_finish = any(tc["name"] == "finish_task" for tc in last_msg.tool_calls)
 

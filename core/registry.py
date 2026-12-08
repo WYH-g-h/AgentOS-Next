@@ -16,6 +16,7 @@ _INSTANCES = {}
 ALL_TOOLS_REGISTRY = {}
 _has_scanned = False
 _get_lock = threading.Lock()
+_HOOKS = {}
 
 # 扫描
 def scan_and_load(package_name: str):
@@ -62,6 +63,30 @@ def service(key: str, override: bool = False):
         return factory
 
     return decorator
+
+def hook(event_name: str, hook_id: str = None, override: bool = False):
+    """
+    装饰器：注册生命周期钩子
+    :param event_name: 事件名（如 before_tool, after_llm）
+    :param hook_id: 钩子的唯一标识（默认用函数名），用于覆盖
+    :param override: 是否允许覆盖同名的钩子
+    """
+    def decorator(func):
+        # 默认用函数名作为 hook_id
+        _hook_id = hook_id or func.__name__
+
+        if event_name not in _HOOKS:
+            _HOOKS[event_name] = {}
+
+        if _hook_id in _HOOKS[event_name] and not override:
+            log.warning(f"🛡️ [Registry] 拦截覆盖：钩子 '{event_name}:{_hook_id}' 已存在。如需覆盖请设置 override=True。")
+            return func
+
+        _HOOKS[event_name][_hook_id] = func
+        log.info(f"🪝 [Registry] 已挂载钩子: {event_name} -> {_hook_id}")
+        return func
+    return decorator
+
 def tool(func):
     """MCP 工具装饰器"""
     sig = inspect.signature(func)
@@ -89,6 +114,24 @@ def tool(func):
         }
     }
     return func
+
+
+async def trigger_hook(event_name: str, *args, **kwargs):
+    """
+    触发钩子。支持拦截返回（若返回非 None 字符串，则阻断流程）。
+    """
+    if event_name in _HOOKS:
+        import inspect
+        for _hook_id, func in _HOOKS[event_name].items():
+            if inspect.iscoroutinefunction(func):
+                res = await func(*args, **kwargs)
+            else:
+                res = func(*args, **kwargs)
+
+            # 只要有任何一个钩子返回了拦截信息，立即中断并返回
+            if res is not None:
+                return res
+    return None
 
 # 获取服务实例
 def get(key: str):
