@@ -81,3 +81,21 @@ AgentOS-Next/
     *   `DEEPSEEK_API_KEY`：云端主脑认证
     *   `AGENT_WORKSPACE_DIR`：自定义工作区路径
     *   `USE_CLOUD_MODEL`：`false` 时使用本地 Ollama
+
+## 7. 快速开始 (Quick Start)
+## 🛠️ 快速开始 (Quick Start)
+
+### 方式一：本地一键部署（推荐开发者使用）
+1. 克隆仓库：`git clone https://github.com/WYH-g-h/AgentOS-Next.git`
+2. 进入目录：
+   - **Windows**: 双击运行 `install.bat`
+   - **Mac/Linux**: 终端运行 `chmod +x install.sh && ./install.sh`
+3. 浏览器会自动打开 `http://localhost:8501` 即可体验。
+*(注：需本地已安装 Python 3.12+)*
+
+### 方式二：Docker 容器部署（推荐服务器使用）
+1. 确保已安装 Docker 和 Docker Compose。
+2. 构建镜像：`docker build -t agent-os .`
+3. 启动 UI：
+   ```bash
+   docker run -d -p 8501:8501 -v "$(pwd)/workspace:/app/workspace" -e DEEPSEEK_API_KEY="sk-xxx" agent-os
