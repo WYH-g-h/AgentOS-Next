@@ -1,3 +1,4 @@
+
 # 🤖 AgentOS-Next: 极简微内核个人 AI Agent 操作系统
 
 AgentOS-Next 是一个基于 LangGraph + MCP (Model Context Protocol) + 双引擎模型 (DeepSeek 云端/本地 Ollama) 构建的高级个人 AI Agent 操作系统。
@@ -17,15 +18,17 @@ AgentOS-Next 是一个基于 LangGraph + MCP (Model Context Protocol) + 双引�
 ### 方式二：Docker 容器部署（推荐服务器使用）
 1. 构建镜像：`docker build -t agent-os .`
 2. 启动 UI（自动挂载本地工作区，防止记忆丢失）：
+   ```
    # Windows (PowerShell)
    docker run -d -p 8501:8501 -v "${PWD}/workspace:/app/workspace" -e DEEPSEEK_API_KEY="sk-xxx" agent-os
    
    # Mac/Linux
    docker run -d -p 8501:8501 -v "$(pwd)/workspace:/app/workspace" -e DEEPSEEK_API_KEY="sk-xxx" agent-os
-
+   ```
 3. 启动独立 API 服务：
-
+   ```
    docker run -d -p 8080:8080 -v "$(pwd)/workspace:/app/workspace" -e DEEPSEEK_API_KEY="sk-xxx" agent-os python api_server.py
+   ```
 
 ---
 
@@ -39,6 +42,7 @@ AgentOS-Next 是一个基于 LangGraph + MCP (Model Context Protocol) + 双引�
 
 ## 📂 核心目录架构
 
+```
 AgentOS-Next/
 ├── core/                        # 🧠 微内核与系统底座
 │   ├── registry.py              # 绝对核心：服务注册、装饰器、通用扫描、并发锁
@@ -69,6 +73,7 @@ AgentOS-Next/
 ├── Dockerfile                   # 🐳 容器化构建文件
 ├── install.bat / install.sh     # ⚡ 一键启动脚本
 └── config.py                    # ⚙️ 全局物理路径配置
+```
 
 ---
 
@@ -102,8 +107,10 @@ AgentOS-Next/
 ### 运行后端 API 模式
 如果你只想把它作为一个纯后端服务，不需要 Streamlit 界面：
 
+```
 python api_server.py
 # 访问 http://127.0.0.1:8080/docs 查看 Swagger 接口文档
+```
 
 ---
 
@@ -117,3 +124,5 @@ python api_server.py
 
 ## 🤝 贡献与反馈
 欢迎提交 Issue 或 Pull Request。如果你觉得这个项目有意思，请点一个 ⭐ Star！
+
+
