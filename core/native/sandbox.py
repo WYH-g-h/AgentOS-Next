@@ -1,4 +1,3 @@
-# core/native/sandbox.py
 import re
 import urllib.parse
 from abc import ABC, abstractmethod

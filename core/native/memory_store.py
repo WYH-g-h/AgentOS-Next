@@ -3,7 +3,7 @@ import os
 import json
 import uuid
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
-from config import  AGENT_CONF
+from core.native.config import NATIVE_CONF
 
 class MemoryStore:
     # 会话管理 (Session Management)
@@ -91,7 +91,7 @@ class MemoryStore:
                 history.append({"role": "assistant", "content": msg.content})
 
         # 按 token 预算从后往前保留（budget 取 AGENT_CONF 的一半给会话存档）
-        budget = AGENT_CONF["history_token_budget"] // 2
+        budget = NATIVE_CONF["history_token_budget"] // 2
         kept = []
         used = 0
         for item in reversed(history):

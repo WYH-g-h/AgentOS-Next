@@ -1,6 +1,4 @@
-import os
-import yaml
-from config import PROMPTS
+from core.native.config import PROMPTS
 
 
 class SkillRouter:

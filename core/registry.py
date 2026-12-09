@@ -15,7 +15,7 @@ _SERVICES = {}
 _INSTANCES = {}
 ALL_TOOLS_REGISTRY = {}
 _has_scanned = False
-_get_lock = threading.Lock()
+_get_lock = threading.RLock()
 _HOOKS = {}
 
 # 扫描

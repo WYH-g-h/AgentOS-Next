@@ -3,18 +3,19 @@ import asyncio
 import nest_asyncio
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from core.registry import scan_and_load, get
-from config import AGENT_CONF, DANGEROUS_TOOLS
 
 # 1. 启动微内核
 scan_and_load("plugins")
+
 
 # 2. 初始化引擎与存储
 @st.cache_resource
 def init_system():
     workspace = get("system.workspace")
     workspace.init_environment()
-    from core.engine import AgentEngine
+    from engine import AgentEngine
     return AgentEngine(), get("memory.store")
+
 
 engine, memory_mgr = init_system()
 
@@ -27,33 +28,22 @@ st.set_page_config(page_title="Agent OS", page_icon="🤖", layout="centered")
 st.title("🤖 My Agent OS")
 st.caption("底层引擎：LangGraph + MCP + 文件系统记忆")
 
-
-# 初始化当前会话
 if "session_id" not in st.session_state:
     st.session_state.session_id = None
 
-def build_config():
-    """每次要用时现构造，保证 thread_id 和当前 session_id 一致"""
-    return {
-        "configurable": {"thread_id": st.session_state.session_id},
-        "recursion_limit": AGENT_CONF["recursion_limit"],
-    }
-
 # ==========================================
-# 2. 侧边栏：会话管理与工具箱
+# 2. 侧边栏（保持不变）
 # ==========================================
 with st.sidebar:
     st.header("💬 我的对话")
 
     if st.button("➕ 开启新对话", use_container_width=True):
         st.session_state.session_id = memory_mgr.create_session()
-        # 切换会话时，必须清空前端的对话缓存
         st.session_state.chat_history = []
         st.rerun()
 
     st.divider()
 
-    # 渲染历史会话列表
     sessions = memory_mgr.list_sessions()
     display_sessions = []
     for s in sessions:
@@ -65,7 +55,6 @@ with st.sidebar:
 
     for s in display_sessions:
         if s["id"] == st.session_state.session_id:
-            # 当前选中的会话（高亮且不可点击）
             col1, col2 = st.columns([4, 1])
             with col1:
                 st.button(f"📍 {s['name']}", key=f"btn_{s['id']}", use_container_width=True, disabled=True)
@@ -76,7 +65,6 @@ with st.sidebar:
                     st.session_state.chat_history = []
                     st.rerun()
         else:
-            # 其他历史会话
             if st.button(s['name'], key=f"btn_{s['id']}", use_container_width=True):
                 st.session_state.session_id = s["id"]
                 st.session_state.chat_history = memory_mgr.load_session_history(s["id"])
@@ -107,14 +95,15 @@ for msg in st.session_state.chat_history:
 # ==========================================
 # 4. 接收输入并运行图
 # ==========================================
-
 user_query = st.chat_input("请输入你的指令...")
 
 if user_query:
     if not st.session_state.session_id:
         st.session_state.session_id = memory_mgr.create_session()
 
+    # 🌟 统一用 engine 的配置
     config = engine.get_config(st.session_state.session_id)
+
     with st.chat_message("user"):
         st.write(user_query)
     st.session_state.chat_history.append(HumanMessage(content=user_query))
@@ -122,30 +111,29 @@ if user_query:
     with st.chat_message("assistant"):
         with st.spinner("Agent 正在思考..."):
             async def run():
-                # 直接调引擎！
                 async for res in engine.chat_stream(st.session_state.session_id, user_query):
                     return res
+
+
             res = asyncio.run(run())
-            # 如果图挂了，等审批
+
             current_state = engine.graph.get_state(config)
             is_interrupted = res["status"] == "interrupted" or (current_state.next and "approval" in current_state.next)
 
             if not is_interrupted:
                 st.write(res["response"])
+                # 🌟 engine 内部已存，UI 只需要显示
                 st.session_state.chat_history.append(AIMessage(content=res["response"]))
                 st.rerun()
 
 # ==========================================
-# 5. 渲染审批面板（独立于输入）
+# 5. 渲染审批面板
 # ==========================================
 if st.session_state.session_id:
     config = engine.get_config(st.session_state.session_id)
     current_state = engine.graph.get_state(config)
 
-    # 判断当前图是否挂起在审批节点
     if current_state and current_state.next and "approval" in current_state.next:
-
-        # 找到那条包含危险工具调用的 AI 消息
         last_msg = None
         for msg in reversed(current_state.values["messages"]):
             if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", []):
@@ -157,15 +145,12 @@ if st.session_state.session_id:
         else:
             with st.chat_message("assistant"):
                 st.warning("⚠️ Agent 请求执行危险操作，已被系统强行拦截！")
-
-                # 渲染具体的危险操作
                 for tc in last_msg.tool_calls:
-                    if tc["name"] in DANGEROUS_TOOLS:
-                        st.code(f"请求执行工具: {tc['name']}\n参数: {tc['args']}", language="json")
+                    st.code(f"请求执行工具: {tc['name']}\n参数: {tc['args']}", language="json")
 
                 col1, col2 = st.columns(2)
 
-                # 同意执行
+                # ✅ 同意执行
                 with col1:
                     if st.button("✅ 同意执行", key="approve_btn", use_container_width=True):
                         with st.spinner("执行中..."):
@@ -174,19 +159,16 @@ if st.session_state.session_id:
                                     return res
 
 
-                            # 调引擎恢复执行
                             res = asyncio.run(resume_agent())
 
                             if res["response"]:
                                 st.session_state.chat_history.append(AIMessage(content=res["response"]))
-                                # 注意：因为 graph 走完了，历史已经在 engine 内部存过了
                                 st.success(res["response"])
                         st.rerun()
 
-                # 拒绝并中止
+                # ❌ 拒绝并中止
                 with col2:
                     if st.button("❌ 拒绝并中止", key="reject_btn", use_container_width=True):
-                        # 1. 构造拒绝的 ToolMessage
                         reject_msgs = []
                         for tc in last_msg.tool_calls:
                             reject_msgs.append(ToolMessage(
@@ -194,23 +176,16 @@ if st.session_state.session_id:
                                 tool_call_id=tc["id"]
                             ))
 
-                        # 2. 强行把拒绝消息注入图中，打断挂起状态
-                        engine.graph.update_state(config, {"messages": reject_msgs})
-
-                        # 3. UI 侧同步记录一条系统提示
-                        reject_note = AIMessage(content="❌ [系统] 你拒绝了高危操作，Agent 已中止。")
-                        st.session_state.chat_history.append(reject_note)
-
-                        # 4. 调引擎恢复执行（这会触发图继续向下走，让大模型接收拒绝消息）
                         with st.spinner("处理中..."):
-                            async def resume_reject():
-                                async for res in engine.resume(st.session_state.session_id):
+                            async def do_reject():
+                                async for res in engine.reject(st.session_state.session_id, reject_msgs):
                                     return res
 
 
-                            res = asyncio.run(resume_reject())
+                            res = asyncio.run(do_reject())
 
                             if res["response"]:
+                                # 🌟 删掉了手动加 reject_note 的假记录，只用 engine 返回的真实回复
                                 st.session_state.chat_history.append(AIMessage(content=res["response"]))
                                 st.info(res["response"])
                         st.rerun()

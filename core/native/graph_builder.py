@@ -1,13 +1,11 @@
-import json
-import urllib.parse
 from typing import Annotated, TypedDict
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langchain_core.messages import ToolMessage, AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from core.registry import get,trigger_hook
-from config import AGENT_CONF, DANGEROUS_TOOLS
 from core.logger import log
+from core.native.config import NATIVE_CONF,DANGEROUS_TOOLS
 
 class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
@@ -69,8 +67,8 @@ def build_react_graph():
         active_tools = get("tool.provider")
         tool_map = {t.name: t for t in active_tools}
 
-        max_tools = AGENT_CONF["max_tools_per_turn"]
-        output_limit = AGENT_CONF["tool_output_limit"]
+        max_tools = NATIVE_CONF["max_tools_per_turn"]
+        output_limit = NATIVE_CONF["tool_output_limit"]
 
         actual_tool_calls = last_msg.tool_calls[:max_tools]
         dropped_tool_calls = last_msg.tool_calls[max_tools:]

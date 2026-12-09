@@ -1,6 +1,5 @@
 import os
 
-
 class EnvProvider:
     """环境变量提供者，屏蔽底层是读系统变量还是读云端配置"""
 

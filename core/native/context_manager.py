@@ -1,9 +1,9 @@
 import os
 import tiktoken
-import hashlib
 from langchain_core.messages import SystemMessage,HumanMessage,AIMessage,ToolMessage
-from config import AGENT_CONF
+from core.native.config import NATIVE_CONF
 from core.logger import log
+from core.registry import get
 
 
 TOOL_CALL_PREFIX = "[调用工具 "
@@ -11,12 +11,11 @@ TOOL_RESULT_MARK = "\n执行结果: "
 
 class ContextManager:
     # 上下文打包
-    def __init__(self,workspace,skill_router):
-        # 动态分配窗口大小
-        self.max_history_tokens = AGENT_CONF["history_token_budget"]
+    def __init__(self):
+        self.max_history_tokens = NATIVE_CONF["history_token_budget"]
         self.encoding = tiktoken.get_encoding('cl100k_base')
-        self.workspace = workspace
-        self.skill_router = skill_router
+        self.prompt_limit = NATIVE_CONF["prompt_limit"]
+
         self._sys_cache_key = None
         self._sys_cache_msg = None
         self._sys_cache_tokens = 0
@@ -26,7 +25,7 @@ class ContextManager:
             return 0
         if isinstance(text, list):
             text = " ".join(
-                str(block.get("tests", "")) if isinstance(block, dict) else str(block)
+                str(block.get("text", "")) if isinstance(block, dict) else str(block)
                 for block in text
             )
         return len(self.encoding.encode(str(text)))
@@ -53,32 +52,21 @@ class ContextManager:
 
     def _build_system_message(self) -> tuple[SystemMessage, int]:
         """构造系统提示词 + 返回 token 数；命中缓存则直接复用。"""
-        sys_prompt = AGENT_CONF["system_prompt"]
-        if AGENT_CONF["inject_memory_index"]:
-            # 加入根索引
-            index_content = self.workspace.read_index()
-            if index_content:
-                if len(index_content) > AGENT_CONF["index_max_chars"]:
-                    index_content = index_content[:AGENT_CONF["index_max_chars"]] + "\n\n...[总目录过长，已截断]..."
-                sys_prompt += f"\n\n【当前记忆库全局总目录】\n{index_content}\n（注意：以上只是目录，若要查看详细内容，请调用 `fs_read` 读取具体文件）"
-        # 加技能元数据
-        skills_prompt = self.skill_router.get_metadata_prompt()
-        if skills_prompt:
-            sys_prompt += skills_prompt
 
-        # 缓存 key：提示词本体 + index.md mtime + 技能元数据哈希
-        skills_hash = hashlib.md5((skills_prompt or "").encode("utf-8")).hexdigest()
-        key = (AGENT_CONF["system_prompt"],  skills_hash)
+        # 向服务要拼装好的提示词和缓存 Key
+        prompt_provider = get("system.prompt_provider")
+        sys_prompt, cache_key = prompt_provider.build_system_prompt()
 
-        if key == self._sys_cache_key:
+        if cache_key == self._sys_cache_key:
             return self._sys_cache_msg, self._sys_cache_tokens
+
         # 本地防爆
         tokens = self._count_tokens(sys_prompt)
-        if tokens > AGENT_CONF["prompt_limit"]:
+        if tokens > self.prompt_limit:
             log.warning(f"  -> ⚠️ [警告] 系统提示词过长 ({tokens} tokens)，可能导致本地模型爆显存！")
 
         msg = SystemMessage(content=sys_prompt)
-        self._sys_cache_key, self._sys_cache_msg, self._sys_cache_tokens = key, msg, tokens
+        self._sys_cache_key, self._sys_cache_msg, self._sys_cache_tokens = cache_key, msg, tokens
         return self._sys_cache_msg, self._sys_cache_tokens
 
     def pack_for_agent(self, messages: list) -> list:

@@ -8,11 +8,12 @@ import concurrent.futures
 from config import BASE_DIR,TIME_LIMIT
 from core.logger import log
 
-
 env = os.environ.copy()
+
 from config import SENSITIVE_KEYS
 for key in SENSITIVE_KEYS:
     env.pop(key, None)
+
 env["PYTHONIOENCODING"] = "utf-8"
 CORE_DIR=os.path.join(BASE_DIR,'core')
 

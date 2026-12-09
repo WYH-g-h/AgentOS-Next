@@ -13,6 +13,8 @@ from core.native.memory_store import MemoryStore
 from core.native.graph_builder import build_react_graph
 from core.native.env_provider import EnvProvider
 from core.native.sandbox import LocalSandbox
+from core.native.prompt_provider import PromptProvider
+
 
 
 @service("system.workspace")
@@ -32,9 +34,7 @@ def build_memory_store():
 
 @service("context.packer")
 def build_context_packer():
-    ws = get("system.workspace")
-    sr = get("skill.router")
-    return ContextManager(ws, sr).pack_for_agent
+    return ContextManager().pack_for_agent
 
 
 @service("llm.base")
@@ -74,3 +74,7 @@ def build_env_provider():
 @service("system.sandbox")
 def build_sandbox():
     return LocalSandbox()
+
+@service("system.prompt_provider")
+def build_prompt_provider():
+    return PromptProvider()
