@@ -29,7 +29,7 @@ AgentOS-Next 是一个基于 LangGraph + MCP (Model Context Protocol) + 双引�
    ```
    docker run -d -p 8080:8080 -v "$(pwd)/workspace:/app/workspace" -e DEEPSEEK_API_KEY="sk-xxx" agent-os python api_server.py
    ```
-
+4. Windows 用户：请确保已安装 Docker Desktop 并配置了 DEEPSEEK_API_KEY 环境变量，然后双击 start.bat 即可一键启动。
 ---
 
 ## ✨ V4.4 核心特性
