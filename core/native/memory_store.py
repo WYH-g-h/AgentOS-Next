@@ -103,12 +103,12 @@ class MemoryStore:
             elif isinstance(msg, AIMessage) and msg.content:
                 history.append({"role": "assistant", "content": msg.content})
 
-        # 按 token 预算从后往前保留（budget 取 AGENT_CONF 的一半给会话存档）
+        # 按 token 预算从后往前保留（budget 取 NATIVE_CONF 的一半给会话存档）
         budget = NATIVE_CONF["history_token_budget"] // 2
         kept = []
         used = 0
         for item in reversed(history):
-            t = len(self.encoder.encode(item["content"]))
+            t = len(self.encoding.encode(item["content"]))
             if used + t > budget:
                 break
             kept.append(item)
