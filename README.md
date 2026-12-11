@@ -1,4 +1,3 @@
-
 # 🤖 AgentOS-Next: 极简微内核个人 AI Agent 操作系统
 
 AgentOS-Next 是一个基于 LangGraph + MCP (Model Context Protocol) + 双引擎模型 (DeepSeek 云端/本地 Ollama) 构建的高级个人 AI Agent 操作系统。
@@ -15,7 +14,7 @@ AgentOS-Next 是一个基于 LangGraph + MCP (Model Context Protocol) + 双引�
 3. 浏览器会自动打开 `http://localhost:8501` 即可体验。
 *(注：需本地已安装 Python 3.12+)*
 
-### 方式二：Docker 容器部署（推荐服务器使用）
+### 方式二：Docker 容器部署（推荐服务器或极致隔离使用）
 1. 构建镜像：`docker build -t agent-os .`
 2. 启动 UI（自动挂载本地工作区，防止记忆丢失）：
    ```
@@ -29,7 +28,8 @@ AgentOS-Next 是一个基于 LangGraph + MCP (Model Context Protocol) + 双引�
    ```
    docker run -d -p 8080:8080 -v "$(pwd)/workspace:/app/workspace" -e DEEPSEEK_API_KEY="sk-xxx" agent-os python api_server.py
    ```
-4. Windows 用户：请确保已安装 Docker Desktop 并配置了 DEEPSEEK_API_KEY 环境变量，然后双击 start.bat 即可一键启动。
+4. Windows 用户便捷操作：双击 `start.bat` 一键启动容器，双击 `stop.bat` 一键清理释放资源。
+
 ---
 
 ## ✨ V4.4 核心特性
@@ -39,11 +39,13 @@ AgentOS-Next 是一个基于 LangGraph + MCP (Model Context Protocol) + 双引�
 3. **企业级凭证隔离**：`EnvProvider` 统一接管，安全沙箱在 `before_tool` 钩子中自动注入 API Key，子进程和模型全程无感，杜绝泄露。
 4. **全端引擎分离 (Pi Agent 风格)**：新增 `engine.py`，接管全部 LangGraph 调度与状态机流转。Streamlit UI 与 FastAPI 接口完全剥离，双端共用同一套业务引擎。
 5. **文件即记忆 (File as State)**：抛弃向量库，采用 B+ 树 Markdown 结构（总索引 -> 子索引 -> 实体文件），依靠大模型的逻辑能力进行精准检索与持久化。
+6. **离线可用**：内置离线 `tiktoken` 词典（`assets/`），在断网或无外网环境下完美运行，无惧网络波动。
 
 ## 📂 核心目录架构
 
 ```
 AgentOS-Next/
+├── assets/                      # 📦 离线资源（如 tiktoken 离线词典）
 ├── core/                        # 🧠 微内核与系统底座
 │   ├── registry.py              # 绝对核心：服务注册、装饰器、通用扫描、并发锁
 │   ├── logger.py                # 统一日志：带时间戳，隔离主/子进程输出
@@ -71,7 +73,9 @@ AgentOS-Next/
 ├── app.py                       # 💻 Streamlit 前端（纯 UI）
 ├── api_server.py                # 🌐 FastAPI 后端（SSE流式、审批接口）
 ├── Dockerfile                   # 🐳 容器化构建文件
-├── install.bat / install.sh     # ⚡ 一键启动脚本
+├── .dockerignore                # 🐳 构建忽略清单
+├── install.bat / install.sh     # ⚡ 本地一键安装脚本
+├── start.bat / stop.bat         # ⚡ Docker 一键启停脚本
 └── config.py                    # ⚙️ 全局物理路径配置
 ```
 
@@ -115,14 +119,13 @@ python api_server.py
 ---
 
 ## 🗺️ 下一步演进规划 (Roadmap to V5.0)
-1.  **多前端接入**：基于剥离的 Engine 和 API，开发 Web 前端（Vue/React）或微信机器人。
-2.  **梦境调度器**：后台定时任务，夜间自动反思 `daily_logs` 并折叠记忆。
-3.  **子代理协作**：注册 `delegate_task` 工具，把长任务外包给本地 Ollama。
-4.  **结构化记忆检索**：在记忆库文件数 > 100 时，引入基于标签的原语检索。
+1.  **UI 模块化（微前端）**：参考后端微内核，将 `app.py` 拆解为独立 UI 组件（如聊天块、上传块、可视化块），通过注册表动态装配渲染，实现前端热插拔。
+2.  **多前端接入**：基于剥离的 Engine 和 API，开发 Web 前端（Vue/React）或微信机器人。
+3.  **梦境调度器**：后台定时任务，夜间自动反思 `daily_logs` 并折叠记忆。
+4.  **子代理协作**：注册 `delegate_task` 工具，把长任务外包给本地 Ollama。
+5.  **结构化记忆检索**：在记忆库文件数 > 100 时，引入基于标签的原语检索。
 
 ---
 
 ## 🤝 贡献与反馈
 欢迎提交 Issue 或 Pull Request。如果你觉得这个项目有意思，请点一个 ⭐ Star！
-
-
