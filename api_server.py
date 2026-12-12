@@ -9,7 +9,7 @@ import json
 # 1. 启动微内核
 from core.registry import get, scan_and_load
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
-from engine import AgentEngine
+from core.engine import AgentEngine
 
 # 初始化微内核
 scan_and_load("plugins")
@@ -62,6 +62,14 @@ async def chat(req: ChatRequest):
             agent_engine.get_config(req.session_id),
             {"messages": [HumanMessage(content=req.query)], "steps": 0}
         )
+
+        # 🌟 核心修复：如果触发了审批，要明确告诉客户端（或者你可以在这里写自动拒绝逻辑）
+        if res["status"] == "interrupted":
+            return ChatResponse(
+                status="interrupted",
+                response=f"⚠️ 高危操作已拦截，等待审批。触发工具：{res.get('pending_tools', '未知')}"
+            )
+
         return ChatResponse(status=res["status"], response=res["response"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

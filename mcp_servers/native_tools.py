@@ -240,6 +240,7 @@ def ask_user(question: str) -> str:
 def finish_task(summary: str) -> str:
     """
     【生命周期工具】当任务完全结束，或者你不需要再使用其他工具时，调用此工具来正式结束任务并向用户汇报。
+    注意：summary 参数请直接使用纯文本或清晰的列表排版，避免使用多余的 Markdown 符号导致前端渲染错乱。
 
     :param summary: 给用户的最终回复或任务总结。
     """

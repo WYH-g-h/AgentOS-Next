@@ -1,7 +1,10 @@
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+import time
+import asyncio
 from langgraph.errors import GraphInterrupt
 from core.registry import get
 from core.native.config import NATIVE_CONF,DANGEROUS_TOOLS
+from core.logger import log
 
 class AgentEngine:
     def __init__(self):
@@ -91,3 +94,79 @@ class AgentEngine:
             self.memory_store.save_execution_trace(config["configurable"]["thread_id"], result["all_messages"])
 
         return result
+
+    async def chat_stream_with_trace(self, session_id: str, user_input: str):
+        """
+        专供前端调用的终极方法：
+        返回 (完整文本, 执行轨迹列表)，同时支持模拟打字机流式输出。
+        """
+        config = self.get_config(session_id)
+        inputs = {"messages": [HumanMessage(content=user_input)], "steps": 0}
+
+        traces = []
+        try:
+            # 1. 跑图并收集轨迹 (用 stream_mode="updates")
+            async for event in self.graph.astream(inputs, stream_mode="updates", config=config):
+                for node_name, state_update in event.items():
+                    if not state_update or "messages" not in state_update:
+                        continue
+
+                    msg = state_update["messages"][-1]
+                    timestamp = time.strftime("%H:%M:%S", time.localtime())
+
+                    if node_name == "agent" and isinstance(msg, AIMessage):
+                        if getattr(msg, "tool_calls", []):
+                            for tc in msg.tool_calls:
+                                traces.append({
+                                    "type": "tool_call", "time": timestamp,
+                                    "name": tc["name"], "args": tc["args"],
+                                    "desc": f"🤖 决定调用工具: {tc['name']}"
+                                })
+                        elif msg.content:
+                            traces.append({"type": "text", "time": timestamp, "desc": "💬 模型直接回答"})
+
+                    elif node_name == "tools":
+                        content = str(msg.content)
+                        preview = content[:100] + "..." if len(content) > 100 else content
+                        traces.append({
+                            "type": "tool_result", "time": timestamp,
+                            "desc": "⚙️ 工具执行完毕", "preview": preview
+                        })
+
+        except Exception as e:
+            # 捕获网络错误或其他致命错误
+            log.error(f"❌ [引擎] 运行崩溃: {e}")
+
+            async def error_generator():
+                yield {"meta": {"status": "error", "traces": traces}}
+                yield {"text": f"\n\n❌ **系统提示：连接大模型失败，请检查您的网络或代理是否开启。**\n(错误详情: {str(e)})"}
+                await asyncio.sleep(0.01)
+
+            return error_generator()
+
+        # 2. 获取最终状态
+        state = self.graph.get_state(config)
+        is_interrupted = state.next and "approval" in state.next
+
+        final_response = "（任务执行完毕）"
+        if state.values.get("messages"):
+            last_msg = state.values["messages"][-1]
+            if isinstance(last_msg, AIMessage) and last_msg.content:
+                final_response = last_msg.content
+
+        # 保存记忆
+        self.memory_store.save_session_history(session_id, state.values["messages"])
+        self.memory_store.save_execution_trace(session_id, state.values["messages"])
+
+        # 3. 引擎层的“模拟打字机”（这里采用异步生成器，不仅兼容性极好，还不卡主线程）
+        # 注意：这里用 yield 抛出数据，前端用 async for 接收。
+        async def response_generator():
+            # 先抛出元数据（告诉前端这次的状态和轨迹）
+            yield {"meta": {"status": "interrupted" if is_interrupted else "done", "traces": traces}}
+
+            # 然后一个字一个字抛出文本
+            for char in final_response:
+                yield {"text": char}
+                await asyncio.sleep(0.015)  # 打字速度控制
+
+        return response_generator()
