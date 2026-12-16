@@ -2,7 +2,7 @@
 import streamlit as st
 import asyncio
 from langchain_core.messages import HumanMessage, AIMessage
-from ui.ui_components import trace_ui
+from UI.ui_components import trace_ui
 
 
 def render(ctx):
