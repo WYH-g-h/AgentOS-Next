@@ -2,7 +2,7 @@ import os
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from core.registry import service, get
-from config import IS_CLOUD
+from core.native.config import IS_CLOUD
 from core.mcp_engine.mcp_host import get_all_active_tools,get_external_plugins_tools
 
 # 引入纯类
@@ -14,12 +14,17 @@ from core.native.graph_builder import build_react_graph
 from core.native.env_provider import EnvProvider
 from core.native.sandbox import LocalSandbox
 from core.native.prompt_provider import PromptProvider
+from core.native.paths import PathService
 
 
+
+@service("system.paths")
+def build_paths():
+    return PathService()
 
 @service("system.workspace")
 def build_workspace():
-    return LocalFileWorkspace()
+    return LocalFileWorkspace(get("system.paths"))
 
 
 @service("skill.router")
@@ -78,3 +83,4 @@ def build_sandbox():
 @service("system.prompt_provider")
 def build_prompt_provider():
     return PromptProvider()
+

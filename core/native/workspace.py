@@ -1,18 +1,18 @@
+# core/native/workspace.py
 import os
 import json
 import shutil
-from config import (
-    BASE_DIR, MEMORY_DIR, MEM_USER_DIR, MEM_DAILY_LOGS, MEM_RESOURCES_DIR,
-    MEM_AGENT_DIR, MEM_AGENT_SKILLS, MEM_AGENT_MEMS, MEM_AGENT_LESSONS,
-    OUTPUTS_DIR, MCP_REGISTRY_FILE
-)
+from core.native.paths import PathService
 from core.logger import log
 
+
 class LocalFileWorkspace:
-    def __init__(self):
-        self.memory_dir = MEMORY_DIR
-        self.sessions_dir = os.path.join(MEMORY_DIR, "sessions")
-        self.traces_dir = os.path.join(MEMORY_DIR, "traces")
+    def __init__(self, paths: PathService | None = None):
+        # 允许不传（兼容旧调用/测试），默认自建一个
+        self.paths = paths or PathService()
+        self.memory_dir   = self.paths.memory_dir
+        self.sessions_dir = self.paths.sessions_dir
+        self.traces_dir   = self.paths.traces_dir
 
     def init_environment(self):
         """【原 bootstrap 职责】初始化工作区环境"""
@@ -22,7 +22,7 @@ class LocalFileWorkspace:
         self._sync_seed_skills()
 
     def read_index(self) -> str:
-        """【原 context_manager 职责】读取全局记忆索引"""
+        """读取全局记忆索引"""
         index_path = os.path.join(self.memory_dir, "index.md")
         if os.path.exists(index_path):
             with open(index_path, 'r', encoding='utf-8') as f:
@@ -30,13 +30,14 @@ class LocalFileWorkspace:
         return ""
 
     def list_skills(self) -> list:
-        """【原 skill_router 职责】扫描技能元数据"""
+        """扫描技能元数据"""
         import yaml
         skills_meta = []
-        if not os.path.exists(MEM_AGENT_SKILLS):
+        skills_root = self.paths.mem_agent_skills
+        if not os.path.exists(skills_root):
             return skills_meta
-        for folder in os.listdir(MEM_AGENT_SKILLS):
-            skill_md = os.path.join(MEM_AGENT_SKILLS, folder, 'SKILL.md')
+        for folder in os.listdir(skills_root):
+            skill_md = os.path.join(skills_root, folder, 'SKILL.md')
             if os.path.exists(skill_md):
                 with open(skill_md, 'r', encoding='utf-8') as f:
                     content = f.read()
@@ -45,27 +46,32 @@ class LocalFileWorkspace:
                         if len(parts) >= 3:
                             try:
                                 meta = yaml.safe_load(parts[1])
-                                skills_meta.append({"name": meta.get("name", folder),
-                                                    "description": meta.get("description", '无描述')})
-                            except:
+                                skills_meta.append({
+                                    "name": meta.get("name", folder),
+                                    "description": meta.get("description", '无描述')
+                                })
+                            except Exception:
                                 pass
         return skills_meta
 
+    # ==========================================
+    # 内部初始化
+    # ==========================================
 
     def _init_directories(self):
-        """建全所有记忆文件夹（取代了 config.py 里的 os.makedirs）"""
+        p = self.paths
         dirs = [
-            MEMORY_DIR,
-            MEM_USER_DIR,
-            MEM_DAILY_LOGS,
-            MEM_RESOURCES_DIR,
-            MEM_AGENT_DIR,
-            MEM_AGENT_SKILLS,
-            MEM_AGENT_MEMS,
-            MEM_AGENT_LESSONS,
-            self.sessions_dir,
-            self.traces_dir,
-            OUTPUTS_DIR,
+            p.memory_dir,
+            p.mem_user_dir,
+            p.mem_daily_logs,
+            p.mem_resources_dir,
+            p.mem_agent_dir,
+            p.mem_agent_skills,
+            p.mem_agent_mems,
+            p.mem_agent_lessons,
+            p.sessions_dir,
+            p.traces_dir,
+            p.outputs_dir,
         ]
         for d in dirs:
             if not os.path.exists(d):
@@ -73,29 +79,28 @@ class LocalFileWorkspace:
                 log.info(f"  -> 📁 [Workspace] 创建目录: {d}")
 
     def _init_basic_files(self):
-        """物理兜底：只建默认的数据文件（如果不存在才创建，绝不覆盖已有内容）"""
+        p = self.paths
         files_to_init = {
-            os.path.join(MEM_USER_DIR, "profile.md"): "# 👤 用户画像\n\n- 暂无记录。\n",
-            os.path.join(MEM_USER_DIR, "preferences.md"): "# 🎯 用户偏好\n\n- 暂无记录。\n",
-            os.path.join(MEMORY_DIR, "index.md"): """# 🧠 记忆库总索引 (Memory Master Index)
-    
-    ## 1. 用户画像与偏好 (user/)
-    - 包含：`user/profile.md` (基本信息), `user/preferences.md` (沟通偏好)。
-    
-    ## 2. Agent 自身经验 (agent/)
-    - 包含：`agent/skills/` (技能库), `agent/lessons/` (经验教训), `agent/memories/` (长期事实与长任务进度)。
-    
-    ## 3. 外部知识与资源 (resources/)
-    - 当前资源子索引：请查阅 `resources/index.md`。
-    
-    ## 4. 每日日志 (daily_logs/)
-    - 按 YYYY-MM-DD.md 格式存放。
-    （提示：为保持上下文精简，此处仅为顶层导航。若需查找具体文件，请先查看子目录下的 index.md）
-    """,
-            # 分区子索引
-            os.path.join(MEM_RESOURCES_DIR, "index.md"): "# 📂 外部资源索引\n\n- 暂无资料。\n",
-            os.path.join(MEM_AGENT_MEMS, "index.md"): "# 🧠 长期事实索引\n\n- 暂无记录。\n",
-            os.path.join(MEM_AGENT_LESSONS, "index.md"): "# 💡 经验教训索引\n\n- 暂无记录。\n",
+            os.path.join(p.mem_user_dir, "profile.md"): "# 👤 用户画像\n\n- 暂无记录。\n",
+            os.path.join(p.mem_user_dir, "preferences.md"): "# 🎯 用户偏好\n\n- 暂无记录。\n",
+            os.path.join(p.memory_dir, "index.md"): """# 🧠 记忆库总索引 (Memory Master Index)
+
+## 1. 用户画像与偏好 (user/)
+- 包含：`user/profile.md` (基本信息), `user/preferences.md` (沟通偏好)。
+
+## 2. Agent 自身经验 (agent/)
+- 包含：`agent/skills/` (技能库), `agent/lessons/` (经验教训), `agent/memories/` (长期事实与长任务进度)。
+
+## 3. 外部知识与资源 (resources/)
+- 当前资源子索引：请查阅 `resources/index.md`。
+
+## 4. 每日日志 (daily_logs/)
+- 按 YYYY-MM-DD.md 格式存放。
+（提示：为保持上下文精简，此处仅为顶层导航。若需查找具体文件，请先查看子目录下的 index.md）
+""",
+            os.path.join(p.mem_resources_dir, "index.md"): "# 📂 外部资源索引\n\n- 暂无资料。\n",
+            os.path.join(p.mem_agent_mems, "index.md"): "# 🧠 长期事实索引\n\n- 暂无记录。\n",
+            os.path.join(p.mem_agent_lessons, "index.md"): "# 💡 经验教训索引\n\n- 暂无记录。\n",
         }
 
         for filepath, default_content in files_to_init.items():
@@ -105,15 +110,16 @@ class LocalFileWorkspace:
                     f.write(default_content)
                     log.info(f"  -> 📁 [Workspace] 初始化索引文件: {filepath}")
 
-        if not os.path.exists(MCP_REGISTRY_FILE):
-            with open(MCP_REGISTRY_FILE, "w", encoding="utf-8") as f:
+        if not os.path.exists(p.mcp_registry_file):
+            os.makedirs(os.path.dirname(p.mcp_registry_file), exist_ok=True)
+            with open(p.mcp_registry_file, "w", encoding="utf-8") as f:
                 json.dump({}, f, ensure_ascii=False, indent=2)
-                log.info(f"  -> 📁 [Workspace] 初始化官方mcp注册表")
+                log.info("  -> 📁 [Workspace] 初始化官方mcp注册表")
 
     def _sync_seed_skills(self):
-        """将代码库根目录的种子技能库，增量同步到工作区（只补缺，不覆盖）"""
-        seed_dir = os.path.join(BASE_DIR, "skills")
-        target_dir = MEM_AGENT_SKILLS
+        """将种子技能库增量同步到工作区（只补缺，不覆盖）"""
+        seed_dir = self.paths.skills_seed_dir
+        target_dir = self.paths.mem_agent_skills
 
         if not os.path.exists(seed_dir):
             return

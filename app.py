@@ -1,3 +1,4 @@
+# app.py
 import streamlit as st
 import nest_asyncio
 from core.registry import scan_and_load, get
@@ -8,15 +9,15 @@ scan_and_load("plugins")
 # 2. 初始化系统
 @st.cache_resource
 def init_system():
+    paths = get("system.paths")
     workspace = get("system.workspace")
     workspace.init_environment()
     from core.engine import AgentEngine
-    return AgentEngine(), get("memory.store")
+    return AgentEngine(), get("memory.store"), paths
 
-engine, memory_mgr = init_system()
+engine, memory_mgr, paths = init_system()
 nest_asyncio.apply()
 
-# 3. 初始化 Session
 if "session_id" not in st.session_state:
     st.session_state.session_id = None
 
@@ -30,24 +31,21 @@ ui_registry.register_ui("main", "chat", chat_ui.render)
 ui_registry.register_ui("main", "approval", approval_ui.render)
 ui_registry.register_ui("sidebar", "artifacts", artifacts_ui.render)
 
-# 5. 页面配置
 st.set_page_config(page_title="Agent OS", page_icon="🤖", layout="centered")
 st.title("🤖 My Agent OS")
 st.caption("底层引擎：LangGraph + MCP + 文件系统记忆")
 
-# 6. 组装上下文
 ctx = {
     "engine": engine,
     "memory_mgr": memory_mgr,
-    "session_id": st.session_state.session_id
+    "session_id": st.session_state.session_id,
+    "paths": paths,
 }
 
-# 7. 渲染侧边栏
 with st.sidebar:
     for name, render_func in ui_registry.get_ui("sidebar").items():
         render_func(ctx)
         st.divider()
 
-# 8. 渲染主区域
 for name, render_func in ui_registry.get_ui("main").items():
     render_func(ctx)

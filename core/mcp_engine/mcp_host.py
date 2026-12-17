@@ -1,20 +1,26 @@
+# core/mcp_engine/mcp_host.py
 from pydantic import create_model
 from langchain_core.tools import StructuredTool
 import os
 import json
-from config import MCP_REGISTRY_FILE,IS_CLOUD
-from core.logger import log
 import typing
 
-#双client
+from core.logger import log
+from core.native.config import IS_CLOUD
+from core.native.paths import PathService
+
+# 双 client
 from core.mcp_engine.mcp_client import mcp_client_instance
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
 _standard_tools_cache = None
+_paths = PathService()
+MCP_REGISTRY_FILE = _paths.mcp_registry_file
 
 
 def send_mcp_request(req_dict):
     return mcp_client_instance.send_request(req_dict)
+
 
 def get_custom_tools():
     """获取当前激活的工具，并转换成大模型能用的异步格式"""
@@ -30,7 +36,6 @@ def get_custom_tools():
         required = t["parameters"].get("required", [])
 
         for p_name, p_info in props.items():
-            # 1. 完善基础类型映射
             type_map = {
                 "string": str,
                 "integer": int,
@@ -41,12 +46,10 @@ def get_custom_tools():
             }
             py_type = type_map.get(p_info.get("type"), str)
 
-            # 2. 区分必填和选填
             if p_name in required:
                 fields[p_name] = (py_type, ...)
             else:
                 server_default = p_info.get("default", None)
-                # 如果默认值是 None，把类型变成 Optional（允许 None）
                 if server_default is None:
                     fields[p_name] = (typing.Optional[py_type], None)
                 else:
@@ -54,7 +57,6 @@ def get_custom_tools():
 
         ArgsSchema = create_model(f"{t['name']}_args", **fields) if fields else None
 
-        # 将执行函数改为异步
         def create_exec_func(tool_name):
             async def _exec(**kwargs):
                 print(f"  -> [MCP通信] 正在调用 {tool_name}，参数: {kwargs}")
@@ -107,23 +109,19 @@ async def get_external_plugins_tools():
 
 
 def get_all_active_tools(user_query: str = ""):
-    """
-    终极合并接口：彻底放弃语义路由，把所有的工具（本地+外部）直接给大模型。
-    """
+    """合并本地 + 外部工具"""
     custom_tools = get_custom_tools()
-    # 外部工具交给调用方 await ensure_external_tools() 后再合并
     standard_tools = _standard_tools_cache or []
-    # 剔除外部容易冲突的工具
     blocked_names = ["write_file", "edit_file", "read_file"]
     valid_standard_tools = [t for t in standard_tools if t.name not in blocked_names]
 
-    # 合并工具列表
     active_tools = custom_tools + valid_standard_tools
     log.info(f"  -> [MCP Host] 本轮共装载了 {len(active_tools)} 个工具（本地 {len(custom_tools)} + 外部 {len(valid_standard_tools)}）")
 
     if not IS_CLOUD:
         blocked_for_local = ["mcp_install_plugin", "mcp_list_plugins", "run_shell"]
-        custom_tools = [t for t in custom_tools if t.name not in blocked_for_local]
-        return custom_tools
+        filtered_custom = [t for t in custom_tools if t.name not in blocked_for_local]
+        filtered_standard = [t for t in valid_standard_tools if t.name not in blocked_for_local]
+        return filtered_custom + filtered_standard
 
     return active_tools

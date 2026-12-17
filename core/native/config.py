@@ -1,6 +1,13 @@
-# core/native/config
-from config import IS_CLOUD
+# core/native/config.py
+import os
 
+
+def _is_cloud() -> bool:
+    raw = os.environ.get("USE_CLOUD_MODEL", "true").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+IS_CLOUD = _is_cloud()
 
 # ==========================================
 # 1. 提示词配置
@@ -39,20 +46,21 @@ PROMPTS = {
 可用技能列表：
 """
 }
+
 # ==========================================
 # 2. 核心参数配置
 # ==========================================
 
 MODE_CONFIG = {
     "cloud": {
-        "history_token_budget": 100000,                  # 上下文token预算
-        "inject_memory_index": True,                     # 是否注入全局记忆索引
-        "index_max_chars": 1000,                         # 索引最大字符截断限制
-        "max_tools_per_turn": 15,                        # 单次最大工具调用限制
-        "tool_output_limit": 15000,                      # 单次工具返回限制
-        "recursion_limit": 60,                           # langgraph最大递归步数
-        "prompt_limit": 4000,                            # 系统提示词 token 警告阈值
-        "system_prompt":PROMPTS['system_prompt']         # 系统提示词
+        "history_token_budget": 100000,
+        "inject_memory_index": True,
+        "index_max_chars": 1000,
+        "max_tools_per_turn": 15,
+        "tool_output_limit": 15000,
+        "recursion_limit": 60,
+        "prompt_limit": 4000,
+        "system_prompt": PROMPTS['system_prompt']
     },
     "local": {
         "history_token_budget": 3000,
@@ -62,16 +70,25 @@ MODE_CONFIG = {
         "tool_output_limit": 1000,
         "recursion_limit": 30,
         "prompt_limit": 1000,
-        "system_prompt":PROMPTS['system_prompt_local']
+        "system_prompt": PROMPTS['system_prompt_local']
     }
 }
 
 CURRENT_MODE = "cloud" if IS_CLOUD else "local"
 NATIVE_CONF = MODE_CONFIG[CURRENT_MODE]
 
+# ==========================================
+# 3. 安全与运行时策略
+# ==========================================
 
-# 危险工具列表
 DANGEROUS_TOOLS = ["run_shell", "mcp_install_plugin", "python_execute", "call_api"]
 
-SENSITIVE_KEYS = ["GITHUB_TOKEN", "WEATHER_API_KEY", "DEEPSEEK_API_KEY"]
+# 工具执行超时（秒）
+TIME_LIMIT = int(os.environ.get("AGENT_TIME_LIMIT", "20"))
 
+# 子进程环境变量脱敏清单（允许 env 覆盖，默认兜底）
+SENSITIVE_KEYS = tuple(
+    k.strip()
+    for k in os.environ.get("AGENT_SENSITIVE_KEYS", "").split(",")
+    if k.strip()
+) or ("GITHUB_TOKEN", "WEATHER_API_KEY", "DEEPSEEK_API_KEY")

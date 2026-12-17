@@ -5,24 +5,24 @@ import sys
 import atexit
 import threading
 import concurrent.futures
-from config import BASE_DIR,TIME_LIMIT
+
 from core.logger import log
-
-env = os.environ.copy()
-
-from config import SENSITIVE_KEYS
-for key in SENSITIVE_KEYS:
-    env.pop(key, None)
-
-env["PYTHONIOENCODING"] = "utf-8"
-CORE_DIR=os.path.join(BASE_DIR,'core')
+from core.native.paths import PathService
+from core.native.config import TIME_LIMIT, SENSITIVE_KEYS
 
 
 class MCPClient:
     def __init__(self):
-        self.process=None
-        self._lock=threading.Lock()
+        self.process = None
+        self._lock = threading.Lock()
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+
+        self.paths = PathService()
+        self.base_dir = self.paths.base_dir
+        self.core_dir = self.paths.core_dir
+        self.server_script = self.paths.mcp_server_script
+
+        self._env = self._build_env()
         self.start_server()
 
     def _recover(self, reason: str):
@@ -30,16 +30,32 @@ class MCPClient:
             self.shutdown()
         except Exception:
             pass
+        # 重建 executor，避免超时线程永久占用单 worker
+        try:
+            self._executor.shutdown(wait=False)
+        except Exception:
+            pass
+        self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.start_server()
         log.error(f"[MCP Client] 工具执行超时（{TIME_LIMIT}s），已重启 MCP Server")
 
+    def _build_env(self) -> dict:
+        env = os.environ.copy()
+        # 脱敏：子进程不该拿到这些
+        for key in SENSITIVE_KEYS:
+            env.pop(key, None)
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONPATH"] = self.base_dir + os.pathsep + env.get("PYTHONPATH", "")
+        # 让子进程的 PathService() 无参构造能复现同一套路径
+        env["AGENT_BASE_DIR"] = self.base_dir
+        env["AGENT_WORKSPACE_DIR"] = self.paths.workspace_dir
+        env["AGENT_TIME_LIMIT"] = str(TIME_LIMIT)
+        return env
+
     def start_server(self):
-        project_root = BASE_DIR
-        server_script=os.path.join(CORE_DIR,'mcp_engine','mcp_server.py')
-        env["PYTHONPATH"] = project_root + os.pathsep + env.get("PYTHONPATH", "")
-        log.info(f"[MCP Client] 正在启动子进程: {server_script}")
+        log.info(f"[MCP Client] 正在启动子进程: {self.server_script}")
         self.process= subprocess.Popen(
-            [sys.executable,server_script],
+            [sys.executable,self.server_script],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=sys.stderr,
@@ -47,13 +63,13 @@ class MCPClient:
             encoding='utf-8',
             errors='replace',
             bufsize=1,
-            env=env,
-            cwd = os.path.dirname(CORE_DIR)
+            env=self._env,
+            cwd = self.base_dir
         )
         atexit.register(self.shutdown)
 
     def send_request(self, req_dict, timeout=30):
-        if self.process.poll() is not None:
+        if self.process is None or self.process.poll() is not None:
             return {"status": "error", "result": "MCP Server 已意外退出，请重启应用"}
 
         def _do_request():

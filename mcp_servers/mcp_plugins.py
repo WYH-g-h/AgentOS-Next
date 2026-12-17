@@ -1,7 +1,11 @@
 import json
-from config import MCP_REGISTRY_FILE
 import os
+
 from core.registry import tool
+from core.native.paths import PathService
+
+_paths = PathService()
+MCP_REGISTRY_FILE = _paths.mcp_registry_file
 
 @tool
 def mcp_list_plugins() -> str:

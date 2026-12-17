@@ -8,15 +8,20 @@ import datetime
 import urllib.request
 import urllib.parse
 import ssl
-from config import WORKSPACE_DIR, TIME_LIMIT
+
 from core.registry import tool
+from core.native.paths import PathService
+from core.native.config import TIME_LIMIT
+
+_paths = PathService()
+WORKSPACE_DIR = _paths.workspace_dir
 
 
 def _safe_join(base: str, target: str) -> str:
     """防路径穿越"""
     target = target.lstrip('/\\')
     full_path = os.path.abspath(os.path.join(base, target))
-    if not full_path.startswith(base):
+    if not os.path.commonpath([base, full_path]) == base:
         return None
     return full_path
 

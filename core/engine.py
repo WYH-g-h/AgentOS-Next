@@ -167,6 +167,6 @@ class AgentEngine:
             # 然后一个字一个字抛出文本
             for char in final_response:
                 yield {"text": char}
-                await asyncio.sleep(0.015)  # 打字速度控制
+                await asyncio.sleep(0.005)  # 打字速度控制
 
         return response_generator()

@@ -4,7 +4,7 @@ import uuid
 import tiktoken
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
 from core.native.config import NATIVE_CONF
-from config import BASE_DIR
+
 
 class MemoryStore:
     # 会话管理 (Session Management)
@@ -13,7 +13,7 @@ class MemoryStore:
         self.sessions_dir = workspace.sessions_dir
         self.traces_dir = workspace.traces_dir
 
-        tokenizer_path = os.path.join(BASE_DIR, "assets", "cl100k_base.tiktoken")
+        tokenizer_path = self.workspace.paths.tokenizer_file
         if os.path.exists(tokenizer_path):
             from tiktoken.load import load_tiktoken_bpe
             self.encoding = tiktoken.Encoding(
@@ -23,7 +23,6 @@ class MemoryStore:
                 special_tokens={"<|endoftext|>": 100257}
             )
         else:
-            # 本地没有再去联网下载（极罕见）
             self.encoding = tiktoken.get_encoding('cl100k_base')
 
     def list_sessions(self) -> list:

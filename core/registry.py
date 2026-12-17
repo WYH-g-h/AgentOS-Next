@@ -9,6 +9,7 @@ import inspect
 import threading
 
 from core.logger import log
+from core.native.paths import PathService
 
 
 _SERVICES = {}
@@ -22,13 +23,16 @@ _HOOKS = {}
 def scan_and_load(package_name: str):
     """通用扫描引擎：遍历包内所有模块，触发装饰器。"""
     # 确保项目根目录在环境变量中
-    _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if _root not in sys.path:
-        sys.path.insert(0, _root)
+    try:
+        PathService().ensure_sys_path()
+    except Exception as e:
+        print(f"❌ 无法定位项目根目录: {e}", file=sys.stderr)
+        return
 
     try:
         package = importlib.import_module(package_name)
     except ImportError:
+        _root = PathService().base_dir
         print(f"❌ 找不到包: {package_name}，请检查路径: {_root}", file=sys.stderr)
         return
 
