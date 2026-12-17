@@ -15,6 +15,7 @@ from core.native.env_provider import EnvProvider
 from core.native.sandbox import LocalSandbox
 from core.native.prompt_provider import PromptProvider
 from core.native.paths import PathService
+from core.native.approval_policy import ApprovalPolicy, mount_pending_rules
 
 
 
@@ -83,4 +84,10 @@ def build_sandbox():
 @service("system.prompt_provider")
 def build_prompt_provider():
     return PromptProvider()
+
+@service("system.approval_policy")
+def build_approval_policy():
+    policy = ApprovalPolicy()
+    mount_pending_rules(policy)
+    return policy
 

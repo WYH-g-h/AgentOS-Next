@@ -3,7 +3,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langchain_core.messages import ToolMessage, AIMessage
 from langgraph.checkpoint.memory import MemorySaver
-from core.registry import get,trigger_hook
+from core.registry import get,trigger_hook,Events
 from core.logger import log
 from core.native.config import NATIVE_CONF,DANGEROUS_TOOLS
 
@@ -11,6 +11,7 @@ class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
     steps: int  # 防死循环计数器
     repeat_count: int
+    approval_reason: str
 
 
 def build_react_graph():
@@ -18,7 +19,7 @@ def build_react_graph():
         log.info("\n[🤖 主代理] 正在思考...")
 
         # 埋点 1：模型思考前
-        await trigger_hook("before_llm", state=state)
+        await trigger_hook(Events.BEFORE_LLM, state=state)
 
         external_loader = get("tool.external_loader")
         await external_loader()  # 首次真正加载外部插件
@@ -35,7 +36,7 @@ def build_react_graph():
         response = await dynamic_llm.ainvoke(safe_messages)
 
         # 埋点 2：模型回答后，图走向判断前
-        await trigger_hook("after_llm", response=response, state=state)
+        await trigger_hook(Events.AFTER_LLM, response=response, state=state)
 
         if getattr(response, "tool_calls", []):
             for tc in response.tool_calls:
@@ -91,7 +92,7 @@ def build_react_graph():
             # 核心 1：触发前置钩子（包含原生沙箱与凭证注入）
             # ==========================================
             # 如果任何一个钩子（如沙箱）返回了拦截字符串，或者对 args 进行了修改（如注入 Token），都在这一步完成。
-            intercept_result = await trigger_hook("before_tool", tool_name=tool_name, args=args)
+            intercept_result = await trigger_hook(Events.BEFORE_TOOL, tool_name=tool_name, args=args)
 
             if intercept_result:
                 # 只要拦截结果不是 None，直接阻断，不再执行工具
@@ -114,14 +115,14 @@ def build_react_graph():
                         result_str = result_str[:output_limit] + "\n\n...[工具输出过长，已强制截断]..."
 
                     # 触发后置钩子（可用于格式化、日志审计、脱敏等）
-                    await trigger_hook("after_tool", tool_name=tool_name, args=args, result=result_str)
+                    await trigger_hook(Events.AFTER_TOOL, tool_name=tool_name, args=args, result=result_str, collect=True)
 
                     # 给模型返回标准格式的结果（如果你有专门的 format 钩子，这里可以直接返回 result_str）
                     formatted_result = f"✅ 执行成功:\n{result_str}"
 
                 except Exception as e:
                     # 触发异常钩子
-                    await trigger_hook("on_tool_error", tool_name=tool_name, error=str(e))
+                    await trigger_hook(Events.ON_TOOL_ERROR, tool_name=tool_name, error=str(e), collect=True)
                     log.error(f"  -> ❌ [工具执行失败] {tool_name}: {e}")
                     formatted_result = f"❌ [工具执行失败] {str(e)}"
 
@@ -147,8 +148,8 @@ def build_react_graph():
                 }
 
     def approval_node(state: AgentState):
-        """空节点：仅用于让图在 interrupt_before 处挂起，等待人类审批。"""
-        log.info("\n[⏸️ 审批节点] 图已挂起，等待前端人类审批...")
+        """空节点：图在此前挂起（interrupt_before），恢复后直接往下走。"""
+        log.info(f"\n[⏸️ 审批节点] 图已挂起，审批原因: {state.get('approval_reason', '未知')}")
         return {}
 
     def should_continue(state: AgentState):
@@ -162,17 +163,16 @@ def build_react_graph():
             return "end"
 
         if getattr(last_msg, "tool_calls", []):
-            # 🌟 直接使用 tools_node 算好的 repeat_count
             if repeat_count >= 2:
-                # 如果连续两次一模一样，说明模型卡死了
                 log.warning("⚠️ [系统] 检测到复读机，强制停止。")
                 return "end"
 
-            has_dangerous = any(tc["name"] in DANGEROUS_TOOLS for tc in last_msg.tool_calls)
-            has_finish = any(tc["name"] == "finish_task" for tc in last_msg.tool_calls)
-
-            if has_dangerous:
+            policy = get("system.approval_policy")
+            need, _reason = policy.needs_approval(state)
+            if need:
                 return "need_approval"
+
+            has_finish = any(tc["name"] == "finish_task" for tc in last_msg.tool_calls)
             if has_finish:
                 return "end"
 

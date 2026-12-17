@@ -19,10 +19,22 @@ _has_scanned = False
 _get_lock = threading.RLock()
 _HOOKS = {}
 
+
+class Events:
+    """钩子事件名常量，避免魔法字符串拼错静默失效。"""
+    BEFORE_LLM = "before_llm"
+    AFTER_LLM = "after_llm"
+    BEFORE_TOOL = "before_tool"
+    AFTER_TOOL = "after_tool"
+    ON_TOOL_ERROR = "on_tool_error"
+    ON_APPROVAL_REQUIRED = "on_approval_required"
+    ON_APPROVAL_APPROVED = "on_approval_approved"
+    ON_APPROVAL_REJECTED = "on_approval_rejected"
+
+
 # 扫描
 def scan_and_load(package_name: str):
     """通用扫描引擎：遍历包内所有模块，触发装饰器。"""
-    # 确保项目根目录在环境变量中
     try:
         PathService().ensure_sys_path()
     except Exception as e:
@@ -36,7 +48,6 @@ def scan_and_load(package_name: str):
         print(f"❌ 找不到包: {package_name}，请检查路径: {_root}", file=sys.stderr)
         return
 
-    # 强制导入 plugins 包内的所有子模块
     for _, module_name, is_pkg in pkgutil.walk_packages(package.__path__, package_name + "."):
         if is_pkg:
             continue
@@ -68,15 +79,15 @@ def service(key: str, override: bool = False):
 
     return decorator
 
+
 def hook(event_name: str, hook_id: str = None, override: bool = False):
     """
     装饰器：注册生命周期钩子
-    :param event_name: 事件名（如 before_tool, after_llm）
+    :param event_name: 事件名（建议用 Events 常量）
     :param hook_id: 钩子的唯一标识（默认用函数名），用于覆盖
     :param override: 是否允许覆盖同名的钩子
     """
     def decorator(func):
-        # 默认用函数名作为 hook_id
         _hook_id = hook_id or func.__name__
 
         if event_name not in _HOOKS:
@@ -90,6 +101,7 @@ def hook(event_name: str, hook_id: str = None, override: bool = False):
         log.info(f"🪝 [Registry] 已挂载钩子: {event_name} -> {_hook_id}")
         return func
     return decorator
+
 
 def tool(func):
     """MCP 工具装饰器"""
@@ -120,30 +132,42 @@ def tool(func):
     return func
 
 
-async def trigger_hook(event_name: str, *args, **kwargs):
+async def trigger_hook(event_name: str, *args, collect: bool = False, **kwargs):
     """
-    触发钩子。支持拦截返回（若返回非 None 字符串，则阻断流程）。
+    触发钩子。
+
+    :param collect: False（默认）= 拦截语义：遇到第一个非 None 返回值立即返回，用于 before_tool 等。
+                    True = 通知语义：跑完所有 hook，返回非 None 结果列表，用于 after_tool / on_approval_* 等。
+    单个 hook 抛异常时记录日志并继续，不阻断主流程。
     """
-    if event_name in _HOOKS:
-        import inspect
-        for _hook_id, func in _HOOKS[event_name].items():
+    if event_name not in _HOOKS:
+        return [] if collect else None
+
+    results = []
+    for _hook_id, func in _HOOKS[event_name].items():
+        try:
             if inspect.iscoroutinefunction(func):
                 res = await func(*args, **kwargs)
             else:
                 res = func(*args, **kwargs)
+        except Exception as e:
+            log.error(f"❌ [Hook] {event_name}:{_hook_id} 执行异常: {e}")
+            continue
 
-            # 只要有任何一个钩子返回了拦截信息，立即中断并返回
-            if res is not None:
+        if res is not None:
+            if not collect:
                 return res
-    return None
+            results.append(res)
+
+    return results if collect else None
+
 
 # 获取服务实例
 def get(key: str):
     if key in _INSTANCES:
         return _INSTANCES[key]
 
-    with _get_lock:  # 🌟 加锁保证线程安全
-        # 双重检查（防止在等锁的时候，别的线程已经初始化完了）
+    with _get_lock:
         if key in _INSTANCES:
             return _INSTANCES[key]
 
