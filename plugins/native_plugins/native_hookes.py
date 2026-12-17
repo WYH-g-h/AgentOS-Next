@@ -1,5 +1,5 @@
 # plugins/native_plugins/native_hookes.py
-from core.registry import hook, get, Events
+from core.registry import hook, get, Events,trigger_hook
 from core.logger import log
 import json
 import urllib.parse
@@ -49,20 +49,20 @@ def dangerous_tool_rule(state):
 # 审批生命周期示例 hook（通知型，collect=True）
 # ==========================================
 
-@hook(Events.ON_APPROVAL_REQUIRED, hook_id="audit_log_required", collect=True)
+@hook(Events.ON_APPROVAL_REQUIRED, hook_id="audit_log_required")
 def _audit_approval_required(state, pending):
     log.warning(f"⏸️ [审批审计] 触发审批，待审工具: {pending['pending_tools']}")
     # 可在此推送 Webhook / 写审计日志
     return None
 
 
-@hook(Events.ON_APPROVAL_APPROVED, hook_id="audit_log_approved", collect=True)
+@hook(Events.ON_APPROVAL_APPROVED, hook_id="audit_log_approved")
 def _audit_approval_approved(pending):
     log.info(f"✅ [审批审计] 人类已批准: {[t['name'] for t in pending['pending_tools']]}")
     return None
 
 
-@hook(Events.ON_APPROVAL_REJECTED, hook_id="audit_log_rejected", collect=True)
+@hook(Events.ON_APPROVAL_REJECTED, hook_id="audit_log_rejected")
 def _audit_approval_rejected(pending):
     log.info(f"❌ [审批审计] 人类已拒绝: {[t['name'] for t in pending['pending_tools']]}")
     return None
