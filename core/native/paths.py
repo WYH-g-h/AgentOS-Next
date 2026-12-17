@@ -49,6 +49,7 @@ class PathService:
         self.mem_agent_mems     = os.path.join(self.mem_agent_dir, "memories")
         self.mem_agent_lessons  = os.path.join(self.mem_agent_dir, "lessons")
         self.mcp_registry_file  = os.path.join(self.memory_dir, "mcp_registry.json")
+        self.sandbox_policy_file= os.path.join(self.memory_dir, "sandbox_policy.json")
         self.outputs_dir        = os.path.join(self.workspace_dir, "outputs")
         self.sessions_dir       = os.path.join(self.memory_dir, "sessions")
         self.traces_dir         = os.path.join(self.memory_dir, "traces")

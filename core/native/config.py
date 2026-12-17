@@ -27,6 +27,8 @@ PROMPTS = {
 4. **绝对真实**：严禁说“我无法记住”，你拥有文件系统；严禁凭空捏造事实。
 5. **防重复**：如果上下文中已有文件内容，绝对不要重复调用 `fs_read`。
 6. **任务闭环**：所有任务完成后，调用 `finish_task` 汇报结果。
+7. **扩展能力**：需要更多 CLI 命令或 API 域名时，直接编辑 `memory/sandbox_policy.json`，在 `extra_allowed_commands` / `extra_allowed_domains` 中追加（只增不减，黑名单不可绕过）。
+8. **安装插件**：需要外部 MCP 插件时，直接编辑 `memory/mcp_registry.json` 追加配置（格式 `{"name": {"command": "...", "args": [...], "transport": "stdio"}}`），下一轮自动生效。
 
 【长线任务记忆外置】：
 仅当预估任务需要 5 步以上，或涉及多项并发工具调用时，才需要在执行中调用 fs_write 将当前进度记录到 memory/agent/memories/progress.md。
@@ -74,6 +76,8 @@ MODE_CONFIG = {
     }
 }
 
+MAX_AGENT_STEPS = int(os.environ.get("AGENT_MAX_STEPS", "15"))
+
 CURRENT_MODE = "cloud" if IS_CLOUD else "local"
 NATIVE_CONF = MODE_CONFIG[CURRENT_MODE]
 
@@ -81,7 +85,7 @@ NATIVE_CONF = MODE_CONFIG[CURRENT_MODE]
 # 3. 安全与运行时策略
 # ==========================================
 
-DANGEROUS_TOOLS = ["run_shell", "mcp_install_plugin", "python_execute", "call_api"]
+DANGEROUS_TOOLS = ["run_shell", "python_execute", "call_api"]
 
 # 工具执行超时（秒）
 TIME_LIMIT = int(os.environ.get("AGENT_TIME_LIMIT", "20"))

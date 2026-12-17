@@ -80,10 +80,7 @@ class LocalFileWorkspace:
 
     def _init_basic_files(self):
         p = self.paths
-        files_to_init = {
-            os.path.join(p.mem_user_dir, "profile.md"): "# 👤 用户画像\n\n- 暂无记录。\n",
-            os.path.join(p.mem_user_dir, "preferences.md"): "# 🎯 用户偏好\n\n- 暂无记录。\n",
-            os.path.join(p.memory_dir, "index.md"): """# 🧠 记忆库总索引 (Memory Master Index)
+        index_default = """# 🧠 记忆库总索引 (Memory Master Index)
 
 ## 1. 用户画像与偏好 (user/)
 - 包含：`user/profile.md` (基本信息), `user/preferences.md` (沟通偏好)。
@@ -96,8 +93,20 @@ class LocalFileWorkspace:
 
 ## 4. 每日日志 (daily_logs/)
 - 按 YYYY-MM-DD.md 格式存放。
+
+## 5. 系统策略文件（可直接编辑，改完下次生效）
+- `memory/sandbox_policy.json`：沙箱白名单扩展。结构：
+  `{"extra_allowed_commands": ["ffmpeg"], "extra_allowed_domains": ["api.example.com"]}`
+  （仅做追加，不能移除默认白名单和黑名单）
+- `memory/mcp_registry.json`：外部 MCP 插件注册表，编辑后下轮自动生效。
+
 （提示：为保持上下文精简，此处仅为顶层导航。若需查找具体文件，请先查看子目录下的 index.md）
-""",
+"""
+
+        files_to_init = {
+            os.path.join(p.mem_user_dir, "profile.md"): "# 👤 用户画像\n\n- 暂无记录。\n",
+            os.path.join(p.mem_user_dir, "preferences.md"): "# 🎯 用户偏好\n\n- 暂无记录。\n",
+            os.path.join(p.memory_dir, "index.md"): index_default,
             os.path.join(p.mem_resources_dir, "index.md"): "# 📂 外部资源索引\n\n- 暂无资料。\n",
             os.path.join(p.mem_agent_mems, "index.md"): "# 🧠 长期事实索引\n\n- 暂无记录。\n",
             os.path.join(p.mem_agent_lessons, "index.md"): "# 💡 经验教训索引\n\n- 暂无记录。\n",
@@ -109,6 +118,26 @@ class LocalFileWorkspace:
                 with open(filepath, 'w', encoding='utf-8') as f:
                     f.write(default_content)
                     log.info(f"  -> 📁 [Workspace] 初始化索引文件: {filepath}")
+
+        # 幂等迁移：已存在的 index.md 若缺“系统策略文件”一节则追加
+        index_path = os.path.join(p.memory_dir, "index.md")
+        if os.path.exists(index_path):
+            try:
+                with open(index_path, "r", encoding="utf-8") as f:
+                    content = f.read()
+                if "sandbox_policy.json" not in content:
+                    addition = (
+                        "\n\n## 5. 系统策略文件（可直接编辑，改完下次生效）\n"
+                        "- `memory/sandbox_policy.json`：沙箱白名单扩展。结构：\n"
+                        "  `{\"extra_allowed_commands\": [\"ffmpeg\"], \"extra_allowed_domains\": [\"api.example.com\"]}`\n"
+                        "  （仅做追加，不能移除默认白名单和黑名单）\n"
+                        "- `memory/mcp_registry.json`：外部 MCP 插件注册表，编辑后下轮自动生效。\n"
+                    )
+                    with open(index_path, "a", encoding="utf-8") as f:
+                        f.write(addition)
+                    log.info("  -> 📁 [Workspace] 已向现有 index.md 追加系统策略文件说明")
+            except Exception as e:
+                log.warning(f"  -> ⚠️ [Workspace] index.md 迁移失败: {e}")
 
         if not os.path.exists(p.mcp_registry_file):
             os.makedirs(os.path.dirname(p.mcp_registry_file), exist_ok=True)

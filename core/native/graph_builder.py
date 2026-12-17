@@ -5,7 +5,7 @@ from langchain_core.messages import ToolMessage, AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from core.registry import get,trigger_hook,Events
 from core.logger import log
-from core.native.config import NATIVE_CONF,DANGEROUS_TOOLS
+from core.native.config import NATIVE_CONF, DANGEROUS_TOOLS, MAX_AGENT_STEPS
 
 class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
@@ -158,8 +158,8 @@ def build_react_graph():
         current_steps = state.get("steps", 0)
         repeat_count = state.get("repeat_count", 0)
 
-        if current_steps > 15:
-            log.warning("⚠️ [系统] 触发最大步数限制，强制停止。")
+        if current_steps > MAX_AGENT_STEPS:
+            log.warning(f"⚠️ [系统] 触发最大步数限制（{MAX_AGENT_STEPS}），强制停止。")
             return "end"
 
         if getattr(last_msg, "tool_calls", []):
