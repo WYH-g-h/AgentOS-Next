@@ -1,4 +1,6 @@
+# UI/ui_components/session_ui.py
 import streamlit as st
+
 
 def render(ctx):
     memory_mgr = ctx["memory_mgr"]
@@ -7,12 +9,15 @@ def render(ctx):
     if st.sidebar.button("➕ 开启新对话", use_container_width=True):
         st.session_state.session_id = None
         st.session_state.chat_history = []
+        st.session_state.current_traces = []
+        st.session_state.last_status = None
         st.rerun()
 
-    # 简化的历史会话列表
     sessions = memory_mgr.list_sessions()
     for s in sessions:
         if st.sidebar.button(f"📄 {s['name']}", key=f"btn_{s['id']}"):
             st.session_state.session_id = s["id"]
             st.session_state.chat_history = memory_mgr.load_session_history(s["id"])
+            st.session_state.current_traces = []
+            st.session_state.last_status = None
             st.rerun()

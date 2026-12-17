@@ -23,8 +23,13 @@ def render(ctx):
     user_query = st.chat_input("请输入你的指令...")
 
     if user_query:
+        # 懒加载：真正发送消息时才创建会话
         if not st.session_state.get("session_id"):
             st.session_state.session_id = memory_mgr.create_session()
+            # 新建会话：清掉可能残留的上一个会话前端状态
+            st.session_state.chat_history = []
+            st.session_state.current_traces = []
+            st.session_state.last_status = None
 
         with st.chat_message("user"):
             st.write(user_query)

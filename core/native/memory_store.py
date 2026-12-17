@@ -100,6 +100,9 @@ class MemoryStore:
             if isinstance(msg, HumanMessage):
                 history.append({"role": "user", "content": msg.content})
             elif isinstance(msg, AIMessage) and msg.content:
+                # 兜底过滤：模型复读的扁平化工具文本，不能当正常 assistant 回答落盘
+                if isinstance(msg.content, str) and msg.content.lstrip().startswith("[调用工具 "):
+                    continue
                 history.append({"role": "assistant", "content": msg.content})
 
         # 按 token 预算从后往前保留（budget 取 NATIVE_CONF 的一半给会话存档）
