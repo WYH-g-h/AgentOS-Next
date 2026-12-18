@@ -4,12 +4,12 @@ from langchain_core.tools import StructuredTool
 import os
 import json
 import typing
+import asyncio
 
 from core.logger import log
 from core.native.config import IS_CLOUD
 from core.native.paths import PathService
 
-# 双 client
 from core.mcp_engine.mcp_client import mcp_client_instance
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
@@ -24,7 +24,7 @@ def send_mcp_request(req_dict):
 
 
 def get_custom_tools():
-    """获取当前激活的工具，并转换成大模型能用的异步格式"""
+    """获取当前激活的本地工具，并转换成大模型能用的异步格式"""
     res = send_mcp_request({"action": "list_tools"})
     if res.get("status") != "success":
         log.error(f"  -> ❌ [MCP Host] 获取工具失败: {res.get('result')}")
@@ -109,18 +109,25 @@ async def get_external_plugins_tools():
     client = MultiServerMCPClient(servers_config)
 
     try:
-        tools = await client.get_tools()
+        tools = await asyncio.wait_for(client.get_tools(), timeout=30)
         log.info(f"  -> [MCP Host] 拉取到 {len(tools)} 个外部工具并已缓存。")
         _standard_tools_cache = tools
         _standard_tools_mtime = mtime
         return tools
+    except asyncio.TimeoutError:
+        log.error("  -> [MCP Host] 拉取外部插件工具超时（30s）")
+        _standard_tools_cache = []
+        _standard_tools_mtime = mtime  # 标记此 mtime 已尝试，避免每轮重试
+        return []
     except Exception as e:
         log.error(f"  -> [MCP Host] 拉取外部插件工具失败: {e}")
-        return _standard_tools_cache or []
+        _standard_tools_cache = []
+        _standard_tools_mtime = mtime
+        return []
 
 
 def get_all_active_tools(user_query: str = ""):
-    """合并本地 + 外部工具"""
+    """合并本地 + 外部工具（同步版，外部工具用当前缓存）。"""
     custom_tools = get_custom_tools()
     standard_tools = _standard_tools_cache or []
     blocked_names = ["write_file", "edit_file", "read_file"]
@@ -130,9 +137,27 @@ def get_all_active_tools(user_query: str = ""):
     log.info(f"  -> [MCP Host] 本轮共装载了 {len(active_tools)} 个工具（本地 {len(custom_tools)} + 外部 {len(valid_standard_tools)}）")
 
     if not IS_CLOUD:
-        blocked_for_local = ["mcp_install_plugin", "mcp_list_plugins", "run_shell"]
+        blocked_for_local = ["run_shell", "python_execute", "call_api"]
         filtered_custom = [t for t in custom_tools if t.name not in blocked_for_local]
         filtered_standard = [t for t in valid_standard_tools if t.name not in blocked_for_local]
         return filtered_custom + filtered_standard
 
     return active_tools
+
+
+class ToolProvider:
+    """
+    可刷新的工具提供者：
+    - get_tools() 是 async，每次调用会先刷新外部插件工具（按 mcp_registry.json mtime 缓存），
+      再合并本地工具返回最新列表。
+    - 解决原 `@service("tool.provider")` 返回 list 首次冻结的问题：
+      模型改了 mcp_registry.json 后，下一轮 agent_node 就能看到新外部工具，无需重启。
+    """
+
+    async def get_tools(self):
+        # 刷新外部插件工具（内部 mtime 缓存，注册表没变时不重连）
+        try:
+            await get_external_plugins_tools()
+        except Exception as e:
+            log.error(f"  -> ⚠️ [MCP Host] 刷新外部工具失败: {e}")
+        return get_all_active_tools()

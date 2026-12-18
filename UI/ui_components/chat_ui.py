@@ -35,6 +35,8 @@ def render(ctx):
 
         with st.chat_message("assistant"):
             placeholder = st.empty()
+            placeholder.markdown("⏳ 思考中...")   # 立刻给反馈，消除“卡住”错觉
+
             full_text = ""
             traces = []
             status = "done"
@@ -46,18 +48,14 @@ def render(ctx):
                         traces = chunk["meta"].get("traces", [])
                         status = chunk["meta"].get("status", "done")
                     elif "text" in chunk:
-                        for ch in chunk["text"]:
-                            full_text += ch
-                            placeholder.markdown(full_text + "▌")
-                            await asyncio.sleep(0.015)
+                        full_text += chunk["text"]
 
             asyncio.run(run())
 
             if full_text:
-                placeholder.markdown(full_text)
+                placeholder.markdown(full_text)   # 整段一次性显示
                 st.session_state.chat_history.append(AIMessage(content=full_text))
             else:
-                # interrupted：清掉空占位，审批面板会接管
                 placeholder.empty()
 
             st.session_state.current_traces = traces
@@ -66,6 +64,3 @@ def render(ctx):
             if traces:
                 with st.expander("🕵️ 查看 Agent 内部思考与执行轨迹", expanded=False):
                     trace_ui.render_trace(traces)
-
-            if status == "interrupted":
-                st.info("👇 请向下滚动查看审批面板。")

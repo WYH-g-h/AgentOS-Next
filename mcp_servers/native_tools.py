@@ -21,7 +21,10 @@ def _safe_join(base: str, target: str) -> str:
     """防路径穿越"""
     target = target.lstrip('/\\')
     full_path = os.path.abspath(os.path.join(base, target))
-    if not os.path.commonpath([base, full_path]) == base:
+    try:
+        if os.path.commonpath([os.path.abspath(base), full_path]) != os.path.abspath(base):
+            return None
+    except ValueError:
         return None
     return full_path
 
@@ -230,16 +233,6 @@ def call_api(url: str, method: str = "GET", headers_json: str = "{}", body_json:
 # ==========================================
 # 3. 生命周期与交互
 # ==========================================
-
-@tool
-def ask_user(question: str) -> str:
-    """
-    当遇到模棱两可、缺少关键信息或需要人类做重大决策时，向用户提问。
-
-    :param question: 你想问用户的具体问题
-    """
-    return f"请在对话中直接回复用户：{question}"
-
 
 @tool
 def finish_task(summary: str) -> str:

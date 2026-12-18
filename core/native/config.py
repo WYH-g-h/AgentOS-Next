@@ -76,7 +76,7 @@ MODE_CONFIG = {
     }
 }
 
-MAX_AGENT_STEPS = int(os.environ.get("AGENT_MAX_STEPS", "15"))
+MAX_AGENT_STEPS = int(os.environ.get("AGENT_MAX_STEPS", "25"))
 
 CURRENT_MODE = "cloud" if IS_CLOUD else "local"
 NATIVE_CONF = MODE_CONFIG[CURRENT_MODE]
@@ -85,10 +85,8 @@ NATIVE_CONF = MODE_CONFIG[CURRENT_MODE]
 # 3. 安全与运行时策略
 # ==========================================
 
-DANGEROUS_TOOLS = ["run_shell", "python_execute", "call_api"]
-
 # 工具执行超时（秒）
-TIME_LIMIT = int(os.environ.get("AGENT_TIME_LIMIT", "20"))
+TIME_LIMIT = int(os.environ.get("AGENT_TIME_LIMIT", "120"))
 
 # 子进程环境变量脱敏清单（允许 env 覆盖，默认兜底）
 SENSITIVE_KEYS = tuple(

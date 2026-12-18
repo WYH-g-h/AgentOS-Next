@@ -19,7 +19,7 @@ DANGEROUS_PATTERNS = [
 ALLOWED_COMMANDS = [
     "dir", "ls", "start", "echo", "type", "cat", "mkdir", "copy", "move",
     "git", "npm", "node", "npx", "curl", "tar", "unzip", "findstr",
-    "python", "python3", "py", "pip", "pip3", "playwright"
+    "python", "python3", "py", "pip", "pip3", "playwright", "where"
 ]
 
 ALLOWED_DOMAINS = [
@@ -27,14 +27,30 @@ ALLOWED_DOMAINS = [
     "restapi.amap.com", "api.tencentcloudapi.com",
 ]
 
+# 🌟 子命令级黑名单（即使命令在白名单里，这些子操作也拦）
+SUBCOMMAND_DENY = {
+    "git": ["push", "reset", "clean", "rebase", "filter-branch", "checkout"],
+    "npm": ["publish", "unpublish"],
+    "pip": ["uninstall"],
+    "pip3": ["uninstall"],
+    "curl": ["-x", "--request", "-d", "--data", "-f", "--form"],
+}
+
+# 🌟 文件写操作黑名单（python_execute 里）
+PYTHON_FORBIDDEN = [
+    "os.system", "subprocess", "shutil.rmtree",
+    "eval(", "exec(", "__import__", "ctypes",
+    "importlib", "multiprocessing", "sys.setrecursionlimit",
+    "getattr(", "globals(", "locals(", "os.popen",
+    "os.remove", "os.unlink", "os.rename", "os.rmdir",
+    "shutil.move", "shutil.copy", "shutil.copytree",
+    "pathlib.Path.unlink", ".unlink(", ".rmdir(",
+]
+
 
 class BaseSandbox(ABC):
     @abstractmethod
     def confine(self, tool_name: str, args: dict) -> str | None:
-        pass
-
-    @abstractmethod
-    def format_output(self, tool_name: str, raw_result: str) -> str:
         pass
 
 
@@ -127,16 +143,21 @@ class LocalSandbox(BaseSandbox):
                 if base_cmd not in allowed_cmds:
                     return f"子命令（{base_cmd}）不在白名单中，拒绝执行。可编辑 memory/sandbox_policy.json 的 extra_allowed_commands 追加；或直接向用户说明无法执行。"
 
+                # 子命令级黑名单：命令在白名单，但子操作危险
+                if base_cmd in SUBCOMMAND_DENY:
+                    rest_tokens = [p.lower() for p in parts[1:]]
+                    for deny in SUBCOMMAND_DENY[base_cmd]:
+                        if deny.startswith("-"):
+                            if deny in rest_tokens:
+                                return f"子命令（{base_cmd} {deny}）属于高风险写操作，拒绝执行。"
+                        else:
+                            if deny in rest_tokens:
+                                return f"子命令（{base_cmd} {deny}）属于高风险操作，拒绝执行。"
+
         # ================= 2. python_execute 拦截 =================
         elif tool_name == "python_execute":
             code = args.get("code", "")
-            forbidden_keywords = [
-                "os.system", "subprocess", "shutil.rmtree",
-                "eval(", "exec(", "__import__", "ctypes",
-                "importlib", "multiprocessing", "sys.setrecursionlimit",
-                "getattr(", "globals(", "locals(", "os.popen"
-            ]
-            for kw in forbidden_keywords:
+            for kw in PYTHON_FORBIDDEN:
                 if kw in code:
                     return f"检测到高危代码片段（{kw}），拒绝执行。请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
 
@@ -145,6 +166,7 @@ class LocalSandbox(BaseSandbox):
             url = args.get("url", "")
             parsed = urllib.parse.urlparse(url)
             domain = (parsed.hostname or "").lower()
+            method = (args.get("method") or "GET").upper()
 
             if not domain:
                 return "非法的 API URL。"
@@ -152,6 +174,8 @@ class LocalSandbox(BaseSandbox):
                 return "禁止访问内网或本地 API。"
             if domain not in self._allowed_domains():
                 return f"域名 {domain} 不在 API 白名单中。可编辑 memory/sandbox_policy.json 的 extra_allowed_domains 追加；或直接向用户说明无法访问。"
+            if method in ("POST", "PUT", "PATCH", "DELETE"):
+                return f"沙箱默认只允许 GET 请求，{method} 属于写操作，拒绝执行。"
 
         # ================= 4. 文件操作拦截 =================
         elif tool_name in ["fs_read", "fs_write", "fs_append", "fs_list"]:
@@ -160,10 +184,3 @@ class LocalSandbox(BaseSandbox):
                 return "禁止路径穿越（禁止使用 ../）。"
 
         return None
-
-    def format_output(self, tool_name: str, raw_result: str) -> str:
-        if not raw_result or not raw_result.strip():
-            return f"✅ {tool_name} 执行成功（无输出）。"
-        if raw_result.startswith("⚠️") or raw_result.startswith("❌") or raw_result.startswith("✅"):
-            return raw_result
-        return f"✅ {tool_name} 执行成功:\n{raw_result}"

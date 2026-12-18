@@ -8,7 +8,6 @@ from sse_starlette.sse import EventSourceResponse
 import json
 
 from core.registry import get, scan_and_load
-from langchain_core.messages import ToolMessage
 from core.engine import AgentEngine
 
 scan_and_load("plugins")
@@ -31,12 +30,6 @@ app.add_middleware(
 class ChatRequest(BaseModel):
     session_id: str
     query: str
-
-
-class ResumeRequest(BaseModel):
-    session_id: str
-    action: str
-    tool_call_id: Optional[str] = None
 
 
 class ChatResponse(BaseModel):
@@ -75,24 +68,6 @@ async def chat_stream(req: ChatRequest):
     return EventSourceResponse(event_generator())
 
 
-@app.post("/resume")
-async def resume(req: ResumeRequest):
-    try:
-        if req.action == "reject":
-            # Engine 内部会遍历全部 tool_call_ids 构造拒绝消息
-            reject_msgs = None
-            if req.tool_call_id:
-                reject_msgs = [ToolMessage(
-                    content="❌ 人类拒绝了该高危操作。",
-                    tool_call_id=req.tool_call_id
-                )]
-            res = await agent_engine.reject(req.session_id, reject_msgs)
-        else:
-            res = await agent_engine.resume(req.session_id)
-
-        return {"status": res["status"], "response": res["response"]}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 if __name__ == "__main__":

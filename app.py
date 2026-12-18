@@ -23,12 +23,11 @@ if "session_id" not in st.session_state:
 
 # 4. 注册前端组件
 from UI import ui_registry
-from UI.ui_components import approval_ui, artifacts_ui, file_upload_ui, chat_ui, session_ui
+from UI.ui_components import artifacts_ui, file_upload_ui, chat_ui, session_ui
 
 ui_registry.register_ui("sidebar", "session", session_ui.render)
 ui_registry.register_ui("sidebar", "file_upload", file_upload_ui.render)
 ui_registry.register_ui("main", "chat", chat_ui.render)
-ui_registry.register_ui("main", "approval", approval_ui.render)
 ui_registry.register_ui("sidebar", "artifacts", artifacts_ui.render)
 
 st.set_page_config(page_title="Agent OS", page_icon="🤖", layout="centered")

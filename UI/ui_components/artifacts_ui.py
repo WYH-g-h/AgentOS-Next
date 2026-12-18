@@ -25,4 +25,4 @@ def render(ctx):
     for img_path in images[:5]:
         filename = os.path.basename(img_path)
         with st.sidebar.expander(f"📄 {filename}", expanded=True):
-            st.image(img_path, use_container_width=True)
+            st.image(img_path, width="stretch")

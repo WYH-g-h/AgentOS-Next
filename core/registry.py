@@ -18,6 +18,7 @@ ALL_TOOLS_REGISTRY = {}
 _has_scanned = False
 _get_lock = threading.RLock()
 _HOOKS = {}
+_scanned_packages = set()
 
 
 class Events:
@@ -27,14 +28,14 @@ class Events:
     BEFORE_TOOL = "before_tool"
     AFTER_TOOL = "after_tool"
     ON_TOOL_ERROR = "on_tool_error"
-    ON_APPROVAL_REQUIRED = "on_approval_required"
-    ON_APPROVAL_APPROVED = "on_approval_approved"
-    ON_APPROVAL_REJECTED = "on_approval_rejected"
 
 
 # 扫描
 def scan_and_load(package_name: str):
     """通用扫描引擎：遍历包内所有模块，触发装饰器。"""
+    if package_name in _scanned_packages:
+        return
+    _scanned_packages.add(package_name)
     try:
         PathService().ensure_sys_path()
     except Exception as e:

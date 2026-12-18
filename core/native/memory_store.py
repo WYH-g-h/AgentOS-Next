@@ -1,29 +1,17 @@
 import os
 import json
 import uuid
-import tiktoken
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
 from core.native.config import NATIVE_CONF
+from core.registry import get
 
 
 class MemoryStore:
-    # 会话管理 (Session Management)
-    def __init__(self,workspace):
+    def __init__(self, workspace):
         self.workspace = workspace
         self.sessions_dir = workspace.sessions_dir
         self.traces_dir = workspace.traces_dir
-
-        tokenizer_path = self.workspace.paths.tokenizer_file
-        if os.path.exists(tokenizer_path):
-            from tiktoken.load import load_tiktoken_bpe
-            self.encoding = tiktoken.Encoding(
-                name="cl100k_base",
-                pat_str=r"""'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+""",
-                mergeable_ranks=load_tiktoken_bpe(tokenizer_path),
-                special_tokens={"<|endoftext|>": 100257}
-            )
-        else:
-            self.encoding = tiktoken.get_encoding('cl100k_base')
+        self.tokenizer = get("system.tokenizer")
 
     def list_sessions(self) -> list:
         """获取所有会话列表，按修改时间倒序"""
@@ -83,12 +71,10 @@ class MemoryStore:
             return []
 
     def save_session_history(self, session_id: str, messages: list):
-        """保存指定会话的纯文本历史"""
         if not messages:
             return
 
         filepath = os.path.join(self.sessions_dir, f"{session_id}.json")
-        # 如果文件不存在（第一次发消息），才真正初始化 JSON 结构
         if not os.path.exists(filepath):
             data = {"name": "新对话", "history": []}
         else:
@@ -100,17 +86,15 @@ class MemoryStore:
             if isinstance(msg, HumanMessage):
                 history.append({"role": "user", "content": msg.content})
             elif isinstance(msg, AIMessage) and msg.content:
-                # 兜底过滤：模型复读的扁平化工具文本，不能当正常 assistant 回答落盘
                 if isinstance(msg.content, str) and msg.content.lstrip().startswith("[调用工具 "):
                     continue
                 history.append({"role": "assistant", "content": msg.content})
 
-        # 按 token 预算从后往前保留（budget 取 NATIVE_CONF 的一半给会话存档）
         budget = NATIVE_CONF["history_token_budget"] // 2
         kept = []
         used = 0
         for item in reversed(history):
-            t = len(self.encoding.encode(item["content"]))
+            t = self.tokenizer.count(item["content"])
             if used + t > budget:
                 break
             kept.append(item)

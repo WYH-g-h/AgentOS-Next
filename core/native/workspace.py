@@ -8,11 +8,12 @@ from core.logger import log
 
 class LocalFileWorkspace:
     def __init__(self, paths: PathService | None = None):
-        # 允许不传（兼容旧调用/测试），默认自建一个
         self.paths = paths or PathService()
         self.memory_dir   = self.paths.memory_dir
         self.sessions_dir = self.paths.sessions_dir
         self.traces_dir   = self.paths.traces_dir
+        self._skills_cache = None
+        self._skills_mtime = -1
 
     def init_environment(self):
         """【原 bootstrap 职责】初始化工作区环境"""
@@ -30,12 +31,33 @@ class LocalFileWorkspace:
         return ""
 
     def list_skills(self) -> list:
-        """扫描技能元数据"""
+        """扫描技能元数据（按 SKILL.md 目录 mtime 缓存失效）。"""
         import yaml
-        skills_meta = []
         skills_root = self.paths.mem_agent_skills
         if not os.path.exists(skills_root):
-            return skills_meta
+            self._skills_cache = []
+            self._skills_mtime = -1
+            return []
+
+        # 用技能根目录 mtime + 各 SKILL.md mtime 做指纹
+        try:
+            root_mtime = os.path.getmtime(skills_root)
+        except Exception:
+            root_mtime = 0
+        skill_mtimes = []
+        for folder in os.listdir(skills_root):
+            skill_md = os.path.join(skills_root, folder, 'SKILL.md')
+            if os.path.exists(skill_md):
+                try:
+                    skill_mtimes.append((folder, os.path.getmtime(skill_md)))
+                except Exception:
+                    pass
+        fingerprint = (root_mtime, tuple(sorted(skill_mtimes)))
+
+        if self._skills_cache is not None and fingerprint == self._skills_mtime:
+            return self._skills_cache
+
+        skills_meta = []
         for folder in os.listdir(skills_root):
             skill_md = os.path.join(skills_root, folder, 'SKILL.md')
             if os.path.exists(skill_md):
@@ -52,6 +74,8 @@ class LocalFileWorkspace:
                                 })
                             except Exception:
                                 pass
+        self._skills_cache = skills_meta
+        self._skills_mtime = fingerprint
         return skills_meta
 
     # ==========================================

@@ -3,7 +3,7 @@ from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from core.registry import service, get
 from core.native.config import IS_CLOUD
-from core.mcp_engine.mcp_host import get_all_active_tools,get_external_plugins_tools
+from core.mcp_engine.mcp_host import get_all_active_tools, get_external_plugins_tools, ToolProvider
 
 # 引入纯类
 from core.native.workspace import LocalFileWorkspace
@@ -15,7 +15,7 @@ from core.native.env_provider import EnvProvider
 from core.native.sandbox import LocalSandbox
 from core.native.prompt_provider import PromptProvider
 from core.native.paths import PathService
-from core.native.approval_policy import ApprovalPolicy, mount_pending_rules
+from core.native.tokenizer import Tokenizer
 
 
 
@@ -59,7 +59,7 @@ def build_llm():
 
 @service("tool.provider")
 def build_tool_provider():
-    return get_all_active_tools()
+    return ToolProvider()
 
 
 @service("tool.external_loader")
@@ -85,9 +85,9 @@ def build_sandbox():
 def build_prompt_provider():
     return PromptProvider()
 
-@service("system.approval_policy")
-def build_approval_policy():
-    policy = ApprovalPolicy()
-    mount_pending_rules(policy)
-    return policy
+
+@service("system.tokenizer")
+def build_tokenizer():
+    return Tokenizer(get("system.paths"))
+
 
