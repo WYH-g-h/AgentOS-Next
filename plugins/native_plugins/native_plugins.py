@@ -16,6 +16,7 @@ from core.native.sandbox import LocalSandbox
 from core.native.prompt_provider import PromptProvider
 from core.native.paths import PathService
 from core.native.tokenizer import Tokenizer
+from core.mcp_engine.mcp_client import MCPClient
 
 
 
@@ -56,6 +57,10 @@ def build_llm():
                       num_ctx=8192
                       )
 
+
+@service("mcp.client")
+def build_mcp_client():
+    return MCPClient()
 
 @service("tool.provider")
 def build_tool_provider():

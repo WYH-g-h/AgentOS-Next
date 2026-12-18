@@ -40,3 +40,5 @@ workspace/outputs/*
 # 忽略运行日志
 *.log
 /workspace/memory/sandbox_policy.json
+/workspace/memory/agent/skills/
+/workspace/memory/agent/skills/

@@ -141,7 +141,12 @@ class LocalSandbox(BaseSandbox):
                         return "禁止使用 run_shell 执行任意 Python 脚本，请调用 python_execute。若 python_execute 也被拦，请直接向用户说明沙箱限制，不要反复换写法重试。"
 
                 if base_cmd not in allowed_cmds:
-                    return f"子命令（{base_cmd}）不在白名单中，拒绝执行。可编辑 memory/sandbox_policy.json 的 extra_allowed_commands 追加；或直接向用户说明无法执行。"
+                    return (
+                        f"子命令（{base_cmd}）不在白名单中，拒绝执行。"
+                        f"当前允许的命令: {', '.join(allowed_cmds)}。"
+                        f"可编辑 memory/sandbox_policy.json 的 extra_allowed_commands 追加；"
+                        f"或直接向用户说明无法执行。"
+                    )
 
                 # 子命令级黑名单：命令在白名单，但子操作危险
                 if base_cmd in SUBCOMMAND_DENY:
@@ -173,7 +178,12 @@ class LocalSandbox(BaseSandbox):
             if "localhost" in domain or "127.0.0.1" in domain or domain.startswith("192.168.") or domain.startswith("10."):
                 return "禁止访问内网或本地 API。"
             if domain not in self._allowed_domains():
-                return f"域名 {domain} 不在 API 白名单中。可编辑 memory/sandbox_policy.json 的 extra_allowed_domains 追加；或直接向用户说明无法访问。"
+                return (
+                    f"域名 {domain} 不在 API 白名单中。"
+                    f"当前允许的域名: {', '.join(self._allowed_domains())}。"
+                    f"可编辑 memory/sandbox_policy.json 的 extra_allowed_domains 追加；"
+                    f"或直接向用户说明无法访问。"
+                )
             if method in ("POST", "PUT", "PATCH", "DELETE"):
                 return f"沙箱默认只允许 GET 请求，{method} 属于写操作，拒绝执行。"
 

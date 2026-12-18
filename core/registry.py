@@ -133,13 +133,10 @@ def tool(func):
     return func
 
 
-async def trigger_hook(event_name: str, *args, collect: bool = False, **kwargs):
+async def trigger_hook(event_name: str, *args, collect: bool = False, fail_closed: bool = False, **kwargs):
     """
-    触发钩子。
-
-    :param collect: False（默认）= 拦截语义：遇到第一个非 None 返回值立即返回，用于 before_tool 等。
-                    True = 通知语义：跑完所有 hook，返回非 None 结果列表，用于 after_tool / on_approval_* 等。
-    单个 hook 抛异常时记录日志并继续，不阻断主流程。
+    :param collect: False=拦截语义（遇非 None 即返回）; True=通知语义（跑完所有，返回列表）
+    :param fail_closed: True=钩子执行异常时返回拦截字符串（而非吞掉放行），用于 before_tool 安全钩子
     """
     if event_name not in _HOOKS:
         return [] if collect else None
@@ -153,6 +150,8 @@ async def trigger_hook(event_name: str, *args, collect: bool = False, **kwargs):
                 res = func(*args, **kwargs)
         except Exception as e:
             log.error(f"❌ [Hook] {event_name}:{_hook_id} 执行异常: {e}")
+            if fail_closed:
+                return f"❌ [钩子异常拦截] {event_name}:{_hook_id} 执行异常，安全起见拒绝放行: {e}"
             continue
 
         if res is not None:

@@ -9,9 +9,6 @@ class PromptProvider:
         self.inject_memory_index = NATIVE_CONF["inject_memory_index"]
         self.index_max_chars = NATIVE_CONF["index_max_chars"]
 
-        self._cache_key = None
-        self._cached_prompt = None
-
     def build_system_prompt(self) -> tuple[str, str]:
         """
         组装最终的系统提示词。

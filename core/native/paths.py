@@ -53,6 +53,7 @@ class PathService:
         self.outputs_dir        = os.path.join(self.workspace_dir, "outputs")
         self.sessions_dir       = os.path.join(self.memory_dir, "sessions")
         self.traces_dir         = os.path.join(self.memory_dir, "traces")
+        self.checkpoints_sqlite_file = os.path.join(self.memory_dir, "checkpoints.sqlite")
 
         # ---- 代码/资源位置 ----
         self.assets_dir         = os.path.join(self.base_dir, "assets")

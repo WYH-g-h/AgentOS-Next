@@ -86,8 +86,6 @@ class MemoryStore:
             if isinstance(msg, HumanMessage):
                 history.append({"role": "user", "content": msg.content})
             elif isinstance(msg, AIMessage) and msg.content:
-                if isinstance(msg.content, str) and msg.content.lstrip().startswith("[调用工具 "):
-                    continue
                 history.append({"role": "assistant", "content": msg.content})
 
         budget = NATIVE_CONF["history_token_budget"] // 2

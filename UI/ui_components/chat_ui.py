@@ -34,8 +34,10 @@ def render(ctx):
         st.session_state.chat_history.append(HumanMessage(content=user_query))
 
         with st.chat_message("assistant"):
-            placeholder = st.empty()
-            placeholder.markdown("⏳ 思考中...")   # 立刻给反馈，消除“卡住”错觉
+            status_placeholder = st.empty()   # 当前进度（思考中 / 调工具 / 结果）
+            answer_placeholder = st.empty()   # 最终回答
+
+            status_placeholder.markdown("⏳ 思考中...")
 
             full_text = ""
             traces = []
@@ -44,19 +46,48 @@ def render(ctx):
             async def run():
                 nonlocal full_text, traces, status
                 async for chunk in engine.stream_trace(st.session_state.session_id, user_query):
-                    if "meta" in chunk:
-                        traces = chunk["meta"].get("traces", [])
-                        status = chunk["meta"].get("status", "done")
-                    elif "text" in chunk:
-                        full_text += chunk["text"]
+                    ev = chunk.get("event")
+                    data = chunk.get("data", {})
+
+                    if ev == "tool_call":
+                        traces.append({
+                            "type": "tool_call", "time": data.get("time", ""),
+                            "name": data.get("name", ""), "args": data.get("args", {}),
+                            "desc": data.get("desc", "")
+                        })
+                        status_placeholder.markdown(
+                            f"🎯 调用工具 `{data.get('name')}`，参数 `{data.get('args')}`..."
+                        )
+                    elif ev == "tool_result":
+                        traces.append({
+                            "type": "tool_result", "time": data.get("time", ""),
+                            "desc": data.get("desc", "⚙️ 工具执行完毕"),
+                            "preview": data.get("preview", "")
+                        })
+                        status_placeholder.markdown(
+                            f"⚙️ 工具执行完毕：{(data.get('preview') or '')[:120]}"
+                        )
+                    elif ev == "text_done":
+                        traces.append({
+                            "type": "text", "time": data.get("time", ""),
+                            "desc": data.get("desc", "💬 模型直接回答")
+                        })
+                        status_placeholder.markdown("💬 正在组织回答...")
+                    elif ev == "meta":
+                        traces = data.get("traces", traces)
+                        status = data.get("status", "done")
+                    elif ev == "text":
+                        full_text = data.get("text", "")
 
             asyncio.run(run())
 
+            status_placeholder.empty()  # 清掉进度提示
+
             if full_text:
-                placeholder.markdown(full_text)   # 整段一次性显示
+                answer_placeholder.markdown(full_text)
                 st.session_state.chat_history.append(AIMessage(content=full_text))
             else:
-                placeholder.empty()
+                answer_placeholder.empty()
 
             st.session_state.current_traces = traces
             st.session_state.last_status = status
@@ -64,3 +95,6 @@ def render(ctx):
             if traces:
                 with st.expander("🕵️ 查看 Agent 内部思考与执行轨迹", expanded=False):
                     trace_ui.render_trace(traces)
+
+            if status == "error":
+                st.error("❌ 执行出错，请看上方提示或日志。")

@@ -53,14 +53,18 @@ async def chat(req: ChatRequest):
 
 @app.post("/chat/stream")
 async def chat_stream(req: ChatRequest):
-    """SSE：直接复用 Engine 的 stream_trace，记忆保存、审批事件、错误兜底全部一致。"""
     async def event_generator():
         try:
             async for chunk in agent_engine.stream_trace(req.session_id, req.query):
-                if "meta" in chunk:
-                    yield {"event": "meta", "data": json.dumps(chunk["meta"], ensure_ascii=False)}
-                elif "text" in chunk:
-                    yield {"event": "message", "data": chunk["text"]}
+                ev = chunk.get("event", "message")
+                data = chunk.get("data", {})
+                if ev == "text":
+                    yield {"event": "message", "data": data.get("text", "")}
+                elif ev == "meta":
+                    yield {"event": "meta", "data": json.dumps(data, ensure_ascii=False)}
+                else:
+                    # tool_call / tool_result / text_done 都作为实时进度事件
+                    yield {"event": ev, "data": json.dumps(data, ensure_ascii=False)}
             yield {"event": "end", "data": "done"}
         except Exception as e:
             yield {"event": "error", "data": str(e)}

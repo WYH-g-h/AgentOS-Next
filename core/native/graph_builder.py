@@ -1,9 +1,12 @@
 # core/native/graph_builder.py
+import time
+import asyncio
 from typing import Annotated, TypedDict
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from langchain_core.messages import ToolMessage, AIMessage
 from langgraph.checkpoint.memory import MemorySaver
+
 from core.registry import get, trigger_hook, Events
 from core.logger import log
 from core.native.config import NATIVE_CONF, MAX_AGENT_STEPS
@@ -13,6 +16,30 @@ class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
     steps: int
     finished: bool
+
+
+async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
+    """LLM 调用 transient error 指数退避重试。"""
+    last_exc = None
+    for attempt in range(max_retries):
+        try:
+            return await llm.ainvoke(messages)
+        except Exception as e:
+            last_exc = e
+            err_str = str(e).lower()
+            retryable = any(k in err_str for k in (
+                "timeout", "timed out", "connection", "503", "502", "429",
+                "rate limit", "temporarily", "overloaded", "service unavailable"
+            ))
+            if not retryable or attempt == max_retries - 1:
+                raise
+            wait = 2 ** attempt  # 1s, 2s
+            log.warning(
+                f"  -> ⚠️ [LLM] 调用失败（{type(e).__name__}: {e}），"
+                f"{wait}s 后重试（{attempt + 1}/{max_retries - 1}）"
+            )
+            await asyncio.sleep(wait)
+    raise last_exc
 
 
 def build_react_graph():
@@ -30,7 +57,7 @@ def build_react_graph():
         llm = get('llm.base')
         dynamic_llm = llm.bind_tools(active_tools) if active_tools else llm
 
-        response = await dynamic_llm.ainvoke(safe_messages)
+        response = await _ainvoke_with_retry(dynamic_llm, safe_messages)
 
         await trigger_hook(Events.AFTER_LLM, response=response, state=state)
 
@@ -48,8 +75,6 @@ def build_react_graph():
     async def tools_node(state: AgentState):
         log.info("\n[⚙️ 执行器] 正在执行工具...")
         last_msg = state["messages"][-1]
-        outputs = []
-        finished = False
 
         active_tools = await get("tool.provider").get_tools()
         tool_map = {t.name: t for t in active_tools}
@@ -60,29 +85,28 @@ def build_react_graph():
         actual_tool_calls = last_msg.tool_calls[:max_tools]
         dropped_tool_calls = last_msg.tool_calls[max_tools:]
 
-        for tool_call in actual_tool_calls:
+        async def _run_one(tool_call):
             tool_name = tool_call["name"]
             tool_id = tool_call["id"]
             args = tool_call["args"]
 
             if not tool_name or not str(tool_name).strip():
-                outputs.append(ToolMessage(
+                return ToolMessage(
                     content="⚠️ 工具名为空，请重新选择要调用的工具。",
                     tool_call_id=tool_id
-                ))
-                continue
+                ), False
 
-            intercept_result = await trigger_hook(Events.BEFORE_TOOL, tool_name=tool_name, args=args)
+            intercept_result = await trigger_hook(
+                Events.BEFORE_TOOL, tool_name=tool_name, args=args, fail_closed=True
+            )
 
             if intercept_result:
                 log.warning(f"  -> 🛡️ [钩子拦截] {tool_name}: {intercept_result}")
-                outputs.append(ToolMessage(content=str(intercept_result), tool_call_id=tool_id))
-                if tool_name == "finish_task":
-                    finished = True
-                continue
+                return ToolMessage(content=str(intercept_result), tool_call_id=tool_id), (tool_name == "finish_task")
 
             if tool_name in tool_map:
                 tool = tool_map[tool_name]
+                t0 = time.time()
                 try:
                     result = await tool.ainvoke(args)
                     result_str = str(result)
@@ -99,14 +123,15 @@ def build_react_graph():
                     log.error(f"  -> ❌ [工具执行失败] {tool_name}: {e}")
                     formatted_result = f"❌ [工具执行失败] {str(e)}"
 
-                outputs.append(ToolMessage(content=formatted_result, tool_call_id=tool_id))
-                if tool_name == "finish_task":
-                    finished = True
-
+                duration = time.time() - t0
+                log.info(f"  -> ⏱️ {tool_name} 执行耗时 {duration:.2f}s")
+                return ToolMessage(content=formatted_result, tool_call_id=tool_id), (tool_name == "finish_task")
             else:
-                outputs.append(ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id))
-                if tool_name == "finish_task":
-                    finished = True
+                return ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id), (tool_name == "finish_task")
+
+        results = await asyncio.gather(*[_run_one(tc) for tc in actual_tool_calls])
+        outputs = [msg for msg, _ in results]
+        finished = any(f for _, f in results)
 
         if dropped_tool_calls:
             log.warning(f"  -> ⚠️ [系统] 拦截了 {len(dropped_tool_calls)} 个调用。")

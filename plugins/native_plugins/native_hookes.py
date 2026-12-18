@@ -7,6 +7,7 @@ import urllib.parse
 
 @hook(Events.BEFORE_TOOL, hook_id="native_sandbox")
 def native_sandbox_interceptor(tool_name: str, args: dict):
+
     sandbox = get("system.sandbox")
     denied_reason = sandbox.confine(tool_name, args)
     if denied_reason:

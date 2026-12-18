@@ -38,6 +38,12 @@ class MCPClient:
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.start_server()
         log.error(f"[MCP Client] {reason}，已重启 MCP Server")
+        # 清本地工具缓存（子进程重启，工具 schema 可能变）
+        try:
+            from core.mcp_engine.local_tool_adapter import invalidate_custom_tools_cache
+            invalidate_custom_tools_cache()
+        except Exception:
+            pass
 
     def _build_env(self) -> dict:
         env = os.environ.copy()
@@ -115,4 +121,3 @@ class MCPClient:
             except Exception:
                 pass
 
-mcp_client_instance = MCPClient()
