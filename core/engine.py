@@ -88,7 +88,7 @@ class AgentEngine:
         current_state = self.graph.get_state(config)
         final_response = last_ai_content or last_finish_summary
         if not final_response:
-            final_response = "✅ 操作已成功中止。"
+            final_response = "⚠️ 未获得模型回复。"
 
         result = {
             "status": "done",

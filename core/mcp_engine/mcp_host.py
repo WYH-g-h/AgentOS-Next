@@ -60,7 +60,14 @@ def get_custom_tools():
 
         def create_exec_func(tool_name):
             async def _exec(**kwargs):
-                print(f"  -> [MCP通信] 正在调用 {tool_name}，参数: {kwargs}")
+                # 脱敏敏感参数，避免 token 进日志
+                safe_kwargs = {}
+                for k, v in kwargs.items():
+                    if k.lower() in ("headers_json", "body_json", "api_key", "token", "password", "secret"):
+                        safe_kwargs[k] = "***REDACTED***"
+                    else:
+                        safe_kwargs[k] = v
+                print(f"  -> [MCP通信] 正在调用 {tool_name}，参数: {safe_kwargs}")
                 resp = send_mcp_request({"action": "call_tool", "tool": tool_name, "args": kwargs})
                 if resp.get("status") == "success":
                     return str(resp.get("result"))
@@ -117,7 +124,7 @@ async def get_external_plugins_tools():
     except asyncio.TimeoutError:
         log.error("  -> [MCP Host] 拉取外部插件工具超时（30s）")
         _standard_tools_cache = []
-        _standard_tools_mtime = mtime  # 标记此 mtime 已尝试，避免每轮重试
+        _standard_tools_mtime = mtime
         return []
     except Exception as e:
         log.error(f"  -> [MCP Host] 拉取外部插件工具失败: {e}")
@@ -155,7 +162,6 @@ class ToolProvider:
     """
 
     async def get_tools(self):
-        # 刷新外部插件工具（内部 mtime 缓存，注册表没变时不重连）
         try:
             await get_external_plugins_tools()
         except Exception as e:

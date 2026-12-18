@@ -37,7 +37,7 @@ class MCPClient:
             pass
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.start_server()
-        log.error(f"[MCP Client] 工具执行超时（{TIME_LIMIT}s），已重启 MCP Server")
+        log.error(f"[MCP Client] {reason}，已重启 MCP Server")
 
     def _build_env(self) -> dict:
         env = os.environ.copy()
@@ -68,7 +68,9 @@ class MCPClient:
         )
         atexit.register(self.shutdown)
 
-    def send_request(self, req_dict, timeout=30):
+    def send_request(self, req_dict, timeout=None):
+        if timeout is None:
+            timeout = TIME_LIMIT
         if self.process is None or self.process.poll() is not None:
             return {"status": "error", "result": "MCP Server 已意外退出，请重启应用"}
 
