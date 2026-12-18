@@ -63,8 +63,8 @@ class AgentEngine:
 
     async def stream_trace(self, session_id: str, user_input: str):
         """
-        真正的 async generator：先 yield meta（含 status / traces），再整段 yield text。
-        打字机由 UI 层负责（SSE 客户端拿到整段文本更省带宽）。
+        真正的 async generator：先 yield meta（含 status / traces），
+        仅当 status == "done" 时才 yield text（审批挂起不 yield 兜底文案，避免固化进历史）。
         """
         config = self.get_config(session_id)
         inputs = {"messages": [HumanMessage(content=user_input)], "steps": 0}
@@ -72,6 +72,8 @@ class AgentEngine:
         self._save_if_done(session_id, result)
 
         yield {"meta": {"status": result["status"], "traces": traces}}
+        if result["status"] == "interrupted":
+            return
         if result["response"]:
             yield {"text": result["response"]}
 
@@ -90,6 +92,8 @@ class AgentEngine:
         self._save_if_done(session_id, result)
 
         yield {"meta": {"status": result["status"], "traces": traces}}
+        if result["status"] == "interrupted":
+            return
         if result["response"]:
             yield {"text": result["response"]}
 
@@ -112,6 +116,8 @@ class AgentEngine:
         self._save_if_done(session_id, result)
 
         yield {"meta": {"status": result["status"], "traces": traces}}
+        if result["status"] == "interrupted":
+            return
         if result["response"]:
             yield {"text": result["response"]}
 
@@ -144,7 +150,7 @@ class AgentEngine:
 
         try:
             policy = get("system.approval_policy")
-            _, reason = policy.needs_approval(state)
+            _, reason = policy.needs_approval(state.values)
         except Exception:
             reason = None
 
@@ -271,7 +277,7 @@ class AgentEngine:
 
         try:
             policy = get("system.approval_policy")
-            _, reason = policy.needs_approval(state)
+            _, reason = policy.needs_approval(state.values)
         except Exception:
             reason = None
 

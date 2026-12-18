@@ -39,3 +39,4 @@ workspace/outputs/*
 
 # 忽略运行日志
 *.log
+/workspace/memory/sandbox_policy.json

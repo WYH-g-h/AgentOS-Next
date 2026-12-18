@@ -34,6 +34,7 @@ def build_react_graph():
 
         # 用安全打包后的上下文去请求
         response = await dynamic_llm.ainvoke(safe_messages)
+        log.info(f"  -> [调试] 模型返回 content 前 120 字: {repr((response.content or '')[:120])}")
 
         # 埋点 2：模型回答后，图走向判断前
         await trigger_hook(Events.AFTER_LLM, response=response, state=state)
@@ -50,14 +51,37 @@ def build_react_graph():
         }
 
     def _calc_repeat_count(messages) -> int:
-        """根据最近两条 AI tool_calls 是否完全相同，返回 2（相同）或 0（不同）。"""
+        """
+        防死循环：
+        - 最近两次 AI tool_calls 完全相同 → 返回 2
+        - 同工具名（不看 args）且最近两条 ToolMessage 都是拦截/失败 → 也返回 2
+          （防止模型“换个写法绕过沙箱”陷入循环）
+        """
         ai_with_calls = [m for m in messages if isinstance(m, AIMessage) and getattr(m, "tool_calls", None)]
         if len(ai_with_calls) < 2:
             return 0
         a, b = ai_with_calls[-2], ai_with_calls[-1]
+
         ca = sorted([(tc["name"], str(tc["args"])) for tc in a.tool_calls])
         cb = sorted([(tc["name"], str(tc["args"])) for tc in b.tool_calls])
-        return 2 if ca == cb else 0
+        if ca == cb:
+            return 2
+
+        # 同工具名 + 最近两条工具结果都是拦截/失败 → 视为复读
+        same_tool_names = (
+                len(ca) == len(cb)
+                and len(ca) > 0
+                and all(x[0] == y[0] for x, y in zip(ca, cb))
+        )
+        if same_tool_names:
+            recent_tools = [m for m in messages if isinstance(m, ToolMessage)][-2:]
+            if len(recent_tools) == 2 and all(
+                    ("拦截" in str(m.content)) or ("拒绝" in str(m.content)) or ("❌" in str(m.content))
+                    for m in recent_tools
+            ):
+                return 2
+
+        return 0
 
     async def tools_node(state: AgentState):
         log.info("\n[⚙️ 执行器] 正在执行工具...")
@@ -148,8 +172,9 @@ def build_react_graph():
                 }
 
     def approval_node(state: AgentState):
-        """空节点：图在此前挂起（interrupt_before），恢复后直接往下走。"""
-        log.info(f"\n[⏸️ 审批节点] 图已挂起，审批原因: {state.get('approval_reason', '未知')}")
+        policy = get("system.approval_policy")
+        _, reason = policy.needs_approval(state)
+        log.info(f"\n[⏸️ 审批节点] 图已挂起，审批原因: {reason or '未知'}")
         return {}
 
     def should_continue(state: AgentState):
@@ -163,6 +188,10 @@ def build_react_graph():
             return "end"
 
         if getattr(last_msg, "tool_calls", []):
+            has_finish = any(tc["name"] == "finish_task" for tc in last_msg.tool_calls)
+            if has_finish:
+                return "end"  # finish_task 直接结束，不看 repeat_count
+
             if repeat_count >= 2:
                 log.warning("⚠️ [系统] 检测到复读机，强制停止。")
                 return "end"
@@ -171,11 +200,6 @@ def build_react_graph():
             need, _reason = policy.needs_approval(state)
             if need:
                 return "need_approval"
-
-            has_finish = any(tc["name"] == "finish_task" for tc in last_msg.tool_calls)
-            if has_finish:
-                return "end"
-
             return "continue"
 
         if last_msg.content:

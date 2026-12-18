@@ -119,15 +119,13 @@ class LocalSandbox(BaseSandbox):
                     continue
 
                 if base_cmd in ["python", "python3", "py"]:
-                    # 禁止 run_shell 执行任意 Python 代码（-c 走 python_execute）
                     if "-c" in parts:
-                        return "禁止使用 run_shell 执行 python -c，请调用 python_execute。"
-                    # -m 允许（如 python -m playwright）
+                        return "禁止使用 run_shell 执行 python -c，请调用 python_execute。若 python_execute 也被拦，请直接向用户说明沙箱限制，不要反复换写法重试。"
                     if "-m" not in parts:
-                        return "禁止使用 run_shell 执行任意 Python 脚本，请调用 python_execute。"
+                        return "禁止使用 run_shell 执行任意 Python 脚本，请调用 python_execute。若 python_execute 也被拦，请直接向用户说明沙箱限制，不要反复换写法重试。"
 
                 if base_cmd not in allowed_cmds:
-                    return f"子命令（{base_cmd}）不在白名单中，拒绝执行。可编辑 memory/sandbox_policy.json 的 extra_allowed_commands 追加。"
+                    return f"子命令（{base_cmd}）不在白名单中，拒绝执行。可编辑 memory/sandbox_policy.json 的 extra_allowed_commands 追加；或直接向用户说明无法执行。"
 
         # ================= 2. python_execute 拦截 =================
         elif tool_name == "python_execute":
@@ -140,7 +138,7 @@ class LocalSandbox(BaseSandbox):
             ]
             for kw in forbidden_keywords:
                 if kw in code:
-                    return f"检测到高危代码片段（{kw}），拒绝执行。"
+                    return f"检测到高危代码片段（{kw}），拒绝执行。请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
 
         # ================= 3. call_api 拦截 =================
         elif tool_name == "call_api":
@@ -153,7 +151,7 @@ class LocalSandbox(BaseSandbox):
             if "localhost" in domain or "127.0.0.1" in domain or domain.startswith("192.168.") or domain.startswith("10."):
                 return "禁止访问内网或本地 API。"
             if domain not in self._allowed_domains():
-                return f"域名 {domain} 不在 API 白名单中。可编辑 memory/sandbox_policy.json 的 extra_allowed_domains 追加。"
+                return f"域名 {domain} 不在 API 白名单中。可编辑 memory/sandbox_policy.json 的 extra_allowed_domains 追加；或直接向用户说明无法访问。"
 
         # ================= 4. 文件操作拦截 =================
         elif tool_name in ["fs_read", "fs_write", "fs_append", "fs_list"]:

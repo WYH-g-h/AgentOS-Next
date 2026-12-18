@@ -23,10 +23,8 @@ def render(ctx):
     user_query = st.chat_input("请输入你的指令...")
 
     if user_query:
-        # 懒加载：真正发送消息时才创建会话
         if not st.session_state.get("session_id"):
             st.session_state.session_id = memory_mgr.create_session()
-            # 新建会话：清掉可能残留的上一个会话前端状态
             st.session_state.chat_history = []
             st.session_state.current_traces = []
             st.session_state.last_status = None
@@ -48,20 +46,22 @@ def render(ctx):
                         traces = chunk["meta"].get("traces", [])
                         status = chunk["meta"].get("status", "done")
                     elif "text" in chunk:
-                        # UI 层做打字机
                         for ch in chunk["text"]:
                             full_text += ch
                             placeholder.markdown(full_text + "▌")
                             await asyncio.sleep(0.015)
 
             asyncio.run(run())
-            placeholder.markdown(full_text)
+
+            if full_text:
+                placeholder.markdown(full_text)
+                st.session_state.chat_history.append(AIMessage(content=full_text))
+            else:
+                # interrupted：清掉空占位，审批面板会接管
+                placeholder.empty()
 
             st.session_state.current_traces = traces
             st.session_state.last_status = status
-
-            if full_text:
-                st.session_state.chat_history.append(AIMessage(content=full_text))
 
             if traces:
                 with st.expander("🕵️ 查看 Agent 内部思考与执行轨迹", expanded=False):

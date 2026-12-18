@@ -119,31 +119,21 @@ class LocalFileWorkspace:
                     f.write(default_content)
                     log.info(f"  -> 📁 [Workspace] 初始化索引文件: {filepath}")
 
-        # 幂等迁移：已存在的 index.md 若缺“系统策略文件”一节则追加
-        index_path = os.path.join(p.memory_dir, "index.md")
-        if os.path.exists(index_path):
-            try:
-                with open(index_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                if "sandbox_policy.json" not in content:
-                    addition = (
-                        "\n\n## 5. 系统策略文件（可直接编辑，改完下次生效）\n"
-                        "- `memory/sandbox_policy.json`：沙箱白名单扩展。结构：\n"
-                        "  `{\"extra_allowed_commands\": [\"ffmpeg\"], \"extra_allowed_domains\": [\"api.example.com\"]}`\n"
-                        "  （仅做追加，不能移除默认白名单和黑名单）\n"
-                        "- `memory/mcp_registry.json`：外部 MCP 插件注册表，编辑后下轮自动生效。\n"
-                    )
-                    with open(index_path, "a", encoding="utf-8") as f:
-                        f.write(addition)
-                    log.info("  -> 📁 [Workspace] 已向现有 index.md 追加系统策略文件说明")
-            except Exception as e:
-                log.warning(f"  -> ⚠️ [Workspace] index.md 迁移失败: {e}")
 
         if not os.path.exists(p.mcp_registry_file):
             os.makedirs(os.path.dirname(p.mcp_registry_file), exist_ok=True)
             with open(p.mcp_registry_file, "w", encoding="utf-8") as f:
                 json.dump({}, f, ensure_ascii=False, indent=2)
                 log.info("  -> 📁 [Workspace] 初始化官方mcp注册表")
+        # 初始化沙箱策略扩展文件（空扩展，模型可编辑追加白名单）
+        if not os.path.exists(p.sandbox_policy_file):
+            os.makedirs(os.path.dirname(p.sandbox_policy_file), exist_ok=True)
+            with open(p.sandbox_policy_file, "w", encoding="utf-8") as f:
+                json.dump(
+                    {"extra_allowed_commands": [], "extra_allowed_domains": []},
+                    f, ensure_ascii=False, indent=2
+                )
+            log.info("  -> 📁 [Workspace] 初始化沙箱策略文件: sandbox_policy.json")
 
     def _sync_seed_skills(self):
         """将种子技能库增量同步到工作区（只补缺，不覆盖）"""

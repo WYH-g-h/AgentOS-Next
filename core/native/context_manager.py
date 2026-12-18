@@ -117,9 +117,9 @@ class ContextManager:
         if isinstance(latest, ToolMessage):
             if latest.tool_call_id in pending_tools:
                 desc = pending_tools.pop(latest.tool_call_id)
-                packed_messages.append(AIMessage(content=f"{desc}{TOOL_RESULT_MARK}{latest.content}"))
+                packed_messages.append(HumanMessage(content=f"{desc}{TOOL_RESULT_MARK}{latest.content}"))
             else:
-                packed_messages.append(AIMessage(content=f"工具执行结果: {latest.content}"))
+                packed_messages.append(HumanMessage(content=f"工具执行结果: {latest.content}"))
         else:
             packed_messages.append(latest)
 
