@@ -44,6 +44,7 @@ PYTHON_FORBIDDEN = [
     "os.remove", "os.unlink", "os.rename", "os.rmdir",
     "shutil.move", "shutil.copy", "shutil.copytree",
     "pathlib.Path.unlink", ".unlink(", ".rmdir(",
+    "os.chdir(", "os.walk(", "globals().update", "__file__"
 ]
 
 
@@ -105,6 +106,9 @@ class LocalSandbox(SandboxProtocol):
         # ================= 1. run_shell 拦截 =================
         if tool_name == "run_shell":
             command = (args.get("command") or "").strip()
+            if re.search(r">>?\s*(?:\.\./|\.\.\\|/|[A-Za-z]:)", command):
+                return "禁止重定向输出到工作区以外（含 .. 或绝对路径），只允许写到当前工作区。"
+
             if not command:
                 return "命令为空。"
 
@@ -155,6 +159,10 @@ class LocalSandbox(SandboxProtocol):
         # ================= 2. python_execute 拦截 =================
         elif tool_name == "python_execute":
             code = args.get("code", "")
+
+            if re.search(r"open\(\s*['\"](?:\.\.|/|[A-Za-z]:)", code):
+                return "禁止 open() 访问工作区以外的路径。"
+
             for kw in PYTHON_FORBIDDEN:
                 if kw in code:
                     return f"检测到高危代码片段（{kw}），拒绝执行。请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
