@@ -1,5 +1,5 @@
 """
-极简服务注册表（微内核）。核心只做两件事：认领键（register）和按键取实例（get）。
+极简服务注册表（微内核）。
 """
 import importlib
 import pkgutil
@@ -12,13 +12,27 @@ from core.logger import log
 from core.native.paths import PathService
 
 
-_SERVICES = {}
-_INSTANCES = {}
-ALL_TOOLS_REGISTRY = {}
+# ---------- 全局状态单例（挂 sys.modules，防模块双份） ----------
+_state = sys.modules.get("core._registry_state")
+if _state is None:
+    class _RegistryState:
+        SERVICES = {}
+        INSTANCES = {}
+        HOOKS = {}
+        ALL_TOOLS_REGISTRY = {}
+        SCANNED_PACKAGES = set()
+        GET_LOCK = threading.RLock()
+
+    _state = _RegistryState()
+    sys.modules["core._registry_state"] = _state
+
+_SERVICES = _state.SERVICES
+_INSTANCES = _state.INSTANCES
+_HOOKS = _state.HOOKS
+ALL_TOOLS_REGISTRY = _state.ALL_TOOLS_REGISTRY
+_scanned_packages = _state.SCANNED_PACKAGES
+_get_lock = _state.GET_LOCK
 _has_scanned = False
-_get_lock = threading.RLock()
-_HOOKS = {}
-_scanned_packages = set()
 
 
 class Events:
@@ -163,18 +177,31 @@ async def trigger_hook(event_name: str, *args, collect: bool = False, fail_close
 
 
 # 获取服务实例
-def get(key: str):
+def get(key: str, expect=None):
+    """
+    获取服务实例。
+    :param expect: 可选，一个 @runtime_checkable 的 Protocol 类；
+                   传入时会用 isinstance 校验实例是否满足契约，不满足则 log warning（不抛异常，保证兼容）。
+    """
     if key in _INSTANCES:
-        return _INSTANCES[key]
+        instance = _INSTANCES[key]
+        if expect is not None and not isinstance(instance, expect):
+            log.warning(f"⚠️ [Registry] 服务 '{key}' 的实例 {type(instance).__name__} 不满足契约 {expect.__name__}")
+        return instance
 
     with _get_lock:
         if key in _INSTANCES:
-            return _INSTANCES[key]
+            instance = _INSTANCES[key]
+            if expect is not None and not isinstance(instance, expect):
+                log.warning(f"⚠️ [Registry] 服务 '{key}' 的实例 {type(instance).__name__} 不满足契约 {expect.__name__}")
+            return instance
 
         factory = _SERVICES.get(key)
         if factory is None:
             raise KeyError(f"❌ [Registry] 尝试获取未注册的服务: {key}")
 
         instance = factory()
+        if expect is not None and not isinstance(instance, expect):
+            log.warning(f"⚠️ [Registry] 服务 '{key}' 的实例 {type(instance).__name__} 不满足契约 {expect.__name__}")
         _INSTANCES[key] = instance
         return instance

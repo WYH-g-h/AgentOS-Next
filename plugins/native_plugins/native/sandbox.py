@@ -1,9 +1,8 @@
-# core/native/sandbox.py
 import re
 import json
 import os
 import urllib.parse
-from abc import ABC, abstractmethod
+from core.definitions.sandbox import SandboxProtocol
 from core.registry import get
 from core.logger import log
 
@@ -48,13 +47,7 @@ PYTHON_FORBIDDEN = [
 ]
 
 
-class BaseSandbox(ABC):
-    @abstractmethod
-    def confine(self, tool_name: str, args: dict) -> str | None:
-        pass
-
-
-class LocalSandbox(BaseSandbox):
+class LocalSandbox(SandboxProtocol):
     def __init__(self):
         self.env_provider = get("system.env")
         self._api_credentials = self.env_provider.scan_credentials()

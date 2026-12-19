@@ -1,12 +1,12 @@
-# core/native/workspace.py
 import os
 import json
 import shutil
 from core.native.paths import PathService
 from core.logger import log
+from core.definitions.workspace import WorkspaceProtocol
 
 
-class LocalFileWorkspace:
+class LocalFileWorkspace(WorkspaceProtocol):
     def __init__(self, paths: PathService | None = None):
         self.paths = paths or PathService()
         self.memory_dir   = self.paths.memory_dir

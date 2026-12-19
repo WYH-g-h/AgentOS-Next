@@ -1,6 +1,7 @@
 import os
+from core.definitions.env_provider import EnvProviderProtocol
 
-class EnvProvider:
+class EnvProvider(EnvProviderProtocol):
     """环境变量提供者，屏蔽底层是读系统变量还是读云端配置"""
 
     def get_secret(self, key: str, default: str = "") -> str:

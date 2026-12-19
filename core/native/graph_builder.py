@@ -10,6 +10,8 @@ from langgraph.checkpoint.memory import MemorySaver
 from core.registry import get, trigger_hook, Events
 from core.logger import log
 from core.native.config import NATIVE_CONF, MAX_AGENT_STEPS
+from core.definitions.llm import LLMProtocol
+from core.definitions.tool_provider import ToolProviderProtocol
 
 
 class AgentState(TypedDict):
@@ -51,10 +53,10 @@ def build_react_graph():
         packer = get('context.packer')
         safe_messages = packer(state['messages'])
 
-        # 每次思考拿最新工具列表（ToolProvider 内部刷新外部插件）
-        active_tools = await get('tool.provider').get_tools()
+        tool_provider: ToolProviderProtocol = get('tool.provider', expect=ToolProviderProtocol)
+        active_tools = await tool_provider.get_tools()
 
-        llm = get('llm.base')
+        llm: LLMProtocol = get('llm.base', expect=LLMProtocol)
         dynamic_llm = llm.bind_tools(active_tools) if active_tools else llm
 
         response = await _ainvoke_with_retry(dynamic_llm, safe_messages)
@@ -76,7 +78,8 @@ def build_react_graph():
         log.info("\n[⚙️ 执行器] 正在执行工具...")
         last_msg = state["messages"][-1]
 
-        active_tools = await get("tool.provider").get_tools()
+        tool_provider: ToolProviderProtocol = get("tool.provider", expect=ToolProviderProtocol)
+        active_tools = await tool_provider.get_tools()
         tool_map = {t.name: t for t in active_tools}
 
         max_tools = NATIVE_CONF["max_tools_per_turn"]

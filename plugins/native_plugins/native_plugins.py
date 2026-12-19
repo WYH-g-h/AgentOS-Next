@@ -3,19 +3,19 @@ from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 from core.registry import service, get
 from core.native.config import IS_CLOUD
-from core.mcp_engine.mcp_host import get_all_active_tools, get_external_plugins_tools, ToolProvider
+from core.mcp_engine.mcp_host import get_external_plugins_tools, ToolProvider
 
 # 引入纯类
-from core.native.workspace import LocalFileWorkspace
-from core.native.skill_router import SkillRouter
+from plugins.native_plugins.native.workspace import LocalFileWorkspace
+from plugins.native_plugins.native.skill_router import SkillRouter
 from core.native.context_manager import ContextManager
-from core.native.memory_store import MemoryStore
+from plugins.native_plugins.native.memory_store import MemoryStore
 from core.native.graph_builder import build_react_graph
-from core.native.env_provider import EnvProvider
-from core.native.sandbox import LocalSandbox
-from core.native.prompt_provider import PromptProvider
+from plugins.native_plugins.native.env_provider import EnvProvider
+from plugins.native_plugins.native.sandbox import LocalSandbox
+from plugins.native_plugins.native.prompt_provider import PromptProvider
 from core.native.paths import PathService
-from core.native.tokenizer import Tokenizer
+from plugins.native_plugins.native.tokenizer import Tokenizer
 from core.mcp_engine.mcp_client import MCPClient
 
 

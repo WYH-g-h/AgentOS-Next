@@ -1,8 +1,8 @@
-# core/native/skill_router.py
 from core.native.config import PROMPTS
+from core.definitions.skill_router import SkillRouterProtocol
 
 
-class SkillRouter:
+class SkillRouter(SkillRouterProtocol):
     """技能路由：每次动态取 workspace.list_skills()（内部 mtime 缓存）。"""
 
     def __init__(self, workspace):

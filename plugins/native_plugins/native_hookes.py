@@ -1,6 +1,8 @@
 # plugins/native_plugins/native_hookes.py
 from core.registry import hook, get, Events
 from core.logger import log
+from core.definitions.sandbox import SandboxProtocol
+
 import json
 import urllib.parse
 
@@ -8,7 +10,7 @@ import urllib.parse
 @hook(Events.BEFORE_TOOL, hook_id="native_sandbox")
 def native_sandbox_interceptor(tool_name: str, args: dict):
 
-    sandbox = get("system.sandbox")
+    sandbox: SandboxProtocol = get("system.sandbox", expect=SandboxProtocol)
     denied_reason = sandbox.confine(tool_name, args)
     if denied_reason:
         return f"❌ [沙箱拦截] {denied_reason}"

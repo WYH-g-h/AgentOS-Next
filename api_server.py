@@ -3,18 +3,14 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import Optional
-from sse_starlette.sse import EventSourceResponse
 import json
 
-from core.registry import get, scan_and_load
-from core.engine import AgentEngine
+from sse_starlette.sse import EventSourceResponse
 
-scan_and_load("plugins")
-workspace = get("system.workspace")
-workspace.init_environment()
+from core.bootstrap import bootstrap
 
-agent_engine = AgentEngine()
+rt = bootstrap()
+agent_engine = rt.engine
 
 app = FastAPI(title="AgentOS API", description="微内核 Agent 后端接口")
 
@@ -41,11 +37,6 @@ class ChatResponse(BaseModel):
 async def chat(req: ChatRequest):
     try:
         res = await agent_engine.chat(req.session_id, req.query)
-        if res["status"] == "interrupted":
-            return ChatResponse(
-                status="interrupted",
-                response=f"⚠️ 高危操作已拦截，等待审批。触发工具：{res.get('pending_tools', '未知')}"
-            )
         return ChatResponse(status=res["status"], response=res["response"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -63,15 +54,12 @@ async def chat_stream(req: ChatRequest):
                 elif ev == "meta":
                     yield {"event": "meta", "data": json.dumps(data, ensure_ascii=False)}
                 else:
-                    # tool_call / tool_result / text_done 都作为实时进度事件
                     yield {"event": ev, "data": json.dumps(data, ensure_ascii=False)}
             yield {"event": "end", "data": "done"}
         except Exception as e:
             yield {"event": "error", "data": str(e)}
 
     return EventSourceResponse(event_generator())
-
-
 
 
 if __name__ == "__main__":

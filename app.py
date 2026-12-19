@@ -1,19 +1,14 @@
 # app.py
 import streamlit as st
 import nest_asyncio
-from core.registry import scan_and_load, get
+from core.bootstrap import bootstrap
 
-# 1. 启动微内核
-scan_and_load("plugins")
 
-# 2. 初始化系统
 @st.cache_resource
 def init_system():
-    paths = get("system.paths")
-    workspace = get("system.workspace")
-    workspace.init_environment()
-    from core.engine import AgentEngine
-    return AgentEngine(), get("memory.store"), paths
+    rt = bootstrap()
+    return rt.engine, rt.memory_store, rt.paths
+
 
 engine, memory_mgr, paths = init_system()
 nest_asyncio.apply()
@@ -21,7 +16,6 @@ nest_asyncio.apply()
 if "session_id" not in st.session_state:
     st.session_state.session_id = None
 
-# 4. 注册前端组件
 from UI import ui_registry
 from UI.ui_components import artifacts_ui, file_upload_ui, chat_ui, session_ui
 

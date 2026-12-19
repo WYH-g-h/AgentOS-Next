@@ -3,13 +3,15 @@ from langchain_core.messages import SystemMessage, AIMessage, ToolMessage
 from core.native.config import NATIVE_CONF, IS_CLOUD
 from core.logger import log
 from core.registry import get
+from core.definitions.tokenizer import TokenizerProtocol
+from core.definitions.prompt_provider import PromptProviderProtocol
 
 
 class ContextManager:
     def __init__(self):
         self.max_history_tokens = NATIVE_CONF["history_token_budget"]
         self.prompt_limit = NATIVE_CONF["prompt_limit"]
-        self.tokenizer = get("system.tokenizer")
+        self.tokenizer: TokenizerProtocol = get("system.tokenizer", expect=TokenizerProtocol)
 
         self._sys_cache_key = None
         self._sys_cache_msg = None
@@ -25,7 +27,7 @@ class ContextManager:
         return tokens
 
     def _build_system_message(self) -> tuple[SystemMessage, int]:
-        prompt_provider = get("system.prompt_provider")
+        prompt_provider: PromptProviderProtocol = get("system.prompt_provider", expect=PromptProviderProtocol)
         sys_prompt, cache_key = prompt_provider.build_system_prompt()
 
         if cache_key == self._sys_cache_key:

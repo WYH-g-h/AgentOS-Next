@@ -4,6 +4,8 @@ from langchain_core.tools import StructuredTool
 import typing
 
 from core.logger import log
+from core.registry import get
+from core.definitions.mcp_client import MCPClientProtocol
 
 _custom_tools_cache = None
 
@@ -34,8 +36,7 @@ def get_custom_tools():
     if _custom_tools_cache is not None:
         return _custom_tools_cache
 
-    from core.registry import get
-    mcp_client = get("mcp.client")
+    mcp_client: MCPClientProtocol = get("mcp.client", expect=MCPClientProtocol)
 
     res = mcp_client.send_request({"action": "list_tools"})
     if res.get("status") != "success":

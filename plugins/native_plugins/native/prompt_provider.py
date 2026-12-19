@@ -1,9 +1,10 @@
 import hashlib
 from core.native.config import NATIVE_CONF
 from core.registry import get
+from core.definitions.prompt_provider import PromptProviderProtocol
 
 
-class PromptProvider:
+class PromptProvider(PromptProviderProtocol):
     def __init__(self):
         self.base_prompt = NATIVE_CONF["system_prompt"]
         self.inject_memory_index = NATIVE_CONF["inject_memory_index"]

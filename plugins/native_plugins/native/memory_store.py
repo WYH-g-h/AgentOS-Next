@@ -4,9 +4,10 @@ import uuid
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
 from core.native.config import NATIVE_CONF
 from core.registry import get
+from core.definitions.memory_store import MemoryStoreProtocol
 
 
-class MemoryStore:
+class MemoryStore(MemoryStoreProtocol):
     def __init__(self, workspace):
         self.workspace = workspace
         self.sessions_dir = workspace.sessions_dir
