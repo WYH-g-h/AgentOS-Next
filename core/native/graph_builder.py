@@ -10,7 +10,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from core.registry import get, trigger_hook, Events
 from core.logger import log
 from core.native.config import NATIVE_CONF, MAX_AGENT_STEPS
-from core.definitions.llm import LLMProtocol
+from core.definitions.llm_provider import LLMProviderProtocol
 from core.definitions.tool_provider import ToolProviderProtocol
 
 
@@ -21,7 +21,6 @@ class AgentState(TypedDict):
 
 
 async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
-    """LLM 调用 transient error 指数退避重试。"""
     last_exc = None
     for attempt in range(max_retries):
         try:
@@ -35,7 +34,7 @@ async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
             ))
             if not retryable or attempt == max_retries - 1:
                 raise
-            wait = 2 ** attempt  # 1s, 2s
+            wait = 2 ** attempt
             log.warning(
                 f"  -> ⚠️ [LLM] 调用失败（{type(e).__name__}: {e}），"
                 f"{wait}s 后重试（{attempt + 1}/{max_retries - 1}）"
@@ -56,7 +55,8 @@ def build_react_graph():
         tool_provider: ToolProviderProtocol = get('tool.provider', expect=ToolProviderProtocol)
         active_tools = await tool_provider.get_tools()
 
-        llm: LLMProtocol = get('llm.base', expect=LLMProtocol)
+        llm_provider: LLMProviderProtocol = get('llm.provider', expect=LLMProviderProtocol)
+        llm = llm_provider.get()
         dynamic_llm = llm.bind_tools(active_tools) if active_tools else llm
 
         response = await _ainvoke_with_retry(dynamic_llm, safe_messages)
@@ -170,33 +170,13 @@ def build_react_graph():
             return "end"
         return "continue"
 
-    # ==========================================
-    # 构建图
-    # ==========================================
     workflow = StateGraph(AgentState)
-
     workflow.add_node("agent", agent_node)
     workflow.add_node("tools", tools_node)
-
     workflow.add_edge(START, "agent")
-
-    workflow.add_conditional_edges(
-        "agent", should_continue,
-        {
-            "continue": "tools",
-            "end": END,
-        }
-    )
-
-    workflow.add_conditional_edges(
-        "tools", after_tools,
-        {
-            "continue": "agent",
-            "end": END,
-        }
-    )
+    workflow.add_conditional_edges("agent", should_continue, {"continue": "tools", "end": END})
+    workflow.add_conditional_edges("tools", after_tools, {"continue": "agent", "end": END})
 
     memory = MemorySaver()
     app = workflow.compile(checkpointer=memory)
-
     return app

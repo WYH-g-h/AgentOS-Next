@@ -98,7 +98,8 @@ MODE_CONFIG = {
 
 NATIVE_CONF = MODE_CONFIG[CURRENT_MODE]
 
-
+# 默认模型名（环境变量 AGENT_MODEL；空则按模型注册表第一个）
+DEFAULT_MODEL = os.environ.get("AGENT_MODEL", "").strip() or None
 # ==========================================
 # 4. 运行时执行策略
 # ==========================================
