@@ -116,3 +116,6 @@ SENSITIVE_KEYS = tuple(
     for k in os.environ.get("AGENT_SENSITIVE_KEYS", "").split(",")
     if k.strip()
 ) or ("GITHUB_TOKEN", "WEATHER_API_KEY", "DEEPSEEK_API_KEY")
+
+# call_api 是否关闭 SSL 证书校验（默认关闭校验，仅调试自签名时开）
+ALLOW_INSECURE_SSL = os.environ.get("AGENT_INSECURE_SSL", "").strip().lower() in ("1", "true", "yes", "on")

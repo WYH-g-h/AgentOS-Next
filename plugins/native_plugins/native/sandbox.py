@@ -5,6 +5,7 @@ import urllib.parse
 from core.definitions.sandbox import SandboxProtocol
 from core.registry import get
 from core.logger import log
+import ast
 
 # 🌟 核心黑名单（无论前面写了什么，只要包含这些，直接毙）
 DANGEROUS_PATTERNS = [
@@ -35,17 +36,88 @@ SUBCOMMAND_DENY = {
     "curl": ["-x", "--request", "-d", "--data", "-f", "--form"],
 }
 
-# 🌟 文件写操作黑名单（python_execute 里）
-PYTHON_FORBIDDEN = [
-    "os.system", "subprocess", "shutil.rmtree",
-    "eval(", "exec(", "__import__", "ctypes",
-    "importlib", "multiprocessing", "sys.setrecursionlimit",
-    "getattr(", "globals(", "locals(", "os.popen",
-    "os.remove", "os.unlink", "os.rename", "os.rmdir",
-    "shutil.move", "shutil.copy", "shutil.copytree",
-    "pathlib.Path.unlink", ".unlink(", ".rmdir(",
-    "os.chdir(", "os.walk(", "globals().update", "__file__"
-]
+# 🌟 python_execute AST 检查：禁止导入的模块（顶层包名）
+_FORBIDDEN_MODULES = {
+    "subprocess", "ctypes", "importlib", "multiprocessing",
+    "shutil", "socket", "http", "urllib", "requests",
+    "ftplib", "telnetlib", "smtplib", "pickle", "marshal",
+}
+
+# 🌟 python_execute AST 检查：禁止调用的函数全名
+_FORBIDDEN_CALLS = {
+    "eval", "exec", "__import__", "compile", "getattr", "setattr", "delattr",
+    "globals", "locals", "vars", "input", "breakpoint",
+    "os.system", "os.popen", "os.remove", "os.unlink", "os.rename",
+    "os.rmdir", "os.chdir", "os.walk", "os.fork", "os.kill",
+    "shutil.rmtree", "shutil.move", "shutil.copy", "shutil.copytree",
+    "sys.setrecursionlimit", "sys.exit",
+    "pathlib.Path.unlink", "pathlib.Path.rmdir",
+}
+
+# 🌟 python_execute AST 检查：禁止访问的属性（方法名）
+_FORBIDDEN_ATTRS = {"unlink", "rmdir"}
+
+
+def _resolve_call_name(func) -> str:
+    """把 ast.Call.func 解析成点分全名，解析不了返回 ''。"""
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        prefix = _resolve_call_name(func.value)
+        return f"{prefix}.{func.attr}" if prefix else func.attr
+    return ""
+
+
+def _check_python_ast(code: str) -> str | None:
+    """
+    用 AST 检查 python_execute 代码。
+    返回 None 放行；返回字符串为拦截原因。
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as e:
+        return f"代码语法错误: {e}"
+
+    for node in ast.walk(tree):
+        # 1. import 检查
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                if top in _FORBIDDEN_MODULES:
+                    return f"禁止导入模块: {alias.name}"
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                top = node.module.split(".")[0]
+                if top in _FORBIDDEN_MODULES:
+                    return f"禁止导入模块: {node.module}"
+
+        # 2. __builtins__ 访问
+        elif isinstance(node, ast.Name) and node.id == "__builtins__":
+            return "禁止访问 __builtins__"
+
+        # 3. Call 检查
+        elif isinstance(node, ast.Call):
+            full_name = _resolve_call_name(node.func)
+            if full_name in _FORBIDDEN_CALLS:
+                return f"禁止调用: {full_name}()"
+
+            if full_name == "open":
+                # 只允许 open("工作区内相对路径")，禁止绝对路径和 ..
+                if not node.args:
+                    return "open() 必须传入文件路径。"
+                first = node.args[0]
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    p = first.value.replace("\\", "/")
+                    if p.startswith("/") or (len(p) >= 2 and p[1] == ":") or ".." in p.split("/"):
+                        return f"禁止 open() 访问工作区以外路径: {first.value}"
+                else:
+                    return "open() 的路径参数必须是字符串字面量（禁止动态拼接路径）。"
+
+        # 4. 危险属性访问（.unlink / .rmdir）
+        elif isinstance(node, ast.Attribute) and node.attr in _FORBIDDEN_ATTRS:
+            return f"禁止访问危险方法: .{node.attr}()"
+
+    return None
 
 
 class LocalSandbox(SandboxProtocol):
@@ -159,13 +231,12 @@ class LocalSandbox(SandboxProtocol):
         # ================= 2. python_execute 拦截 =================
         elif tool_name == "python_execute":
             code = args.get("code", "")
-
-            if re.search(r"open\(\s*['\"](?:\.\.|/|[A-Za-z]:)", code):
-                return "禁止 open() 访问工作区以外的路径。"
-
-            for kw in PYTHON_FORBIDDEN:
-                if kw in code:
-                    return f"检测到高危代码片段（{kw}），拒绝执行。请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
+            reason = _check_python_ast(code)
+            if reason:
+                return (
+                    f"检测到高危代码（{reason}），拒绝执行。"
+                    f"请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
+                )
 
         # ================= 3. call_api 拦截 =================
         elif tool_name == "call_api":

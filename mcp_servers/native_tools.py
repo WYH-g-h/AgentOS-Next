@@ -11,7 +11,7 @@ import ssl
 
 from core.registry import tool
 from core.native.paths import PathService
-from core.native.config import TIME_LIMIT
+from core.native.config import TIME_LIMIT, ALLOW_INSECURE_SSL
 
 _paths = PathService()
 WORKSPACE_DIR = _paths.workspace_dir
@@ -223,7 +223,7 @@ def call_api(url: str, method: str = "GET", headers_json: str = "{}", body_json:
         headers["Content-Type"] = "application/json"
 
     req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method.upper())
-    context = ssl._create_unverified_context()
+    context = ssl._create_unverified_context() if ALLOW_INSECURE_SSL else ssl.create_default_context()
 
     with urllib.request.urlopen(req, timeout=TIME_LIMIT, context=context) as response:
         result = response.read().decode("utf-8")

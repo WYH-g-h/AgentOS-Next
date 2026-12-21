@@ -4,6 +4,7 @@ import time
 from core.registry import get
 from core.native.config import NATIVE_CONF
 from core.logger import log
+from core import events as ev
 
 
 class AgentEngine:
@@ -26,21 +27,15 @@ class AgentEngine:
         return result
 
     async def stream_trace(self, session_id: str, user_input: str):
-        """
-        真正的实时流：图跑图过程中边跑边 yield 事件：
-          {"event": "tool_call", "data": {"name", "args", "time", "desc"}}
-          {"event": "tool_result", "data": {"preview", "time", "desc"}}
-          {"event": "text_done", "data": {"time", "desc"}}
-          {"event": "meta", "data": {"status", "traces"}}
-          {"event": "text", "data": {"text"}}
-        最后图跑完 yield meta + text。
-        """
         config = self.get_config(session_id)
         inputs = {"messages": [HumanMessage(content=user_input)], "steps": 0}
 
         traces = []
         last_ai_content = ""
         last_finish_summary = ""
+        saved = False
+        status = "done"
+        error_text = None
 
         try:
             async for event in self.graph.astream(inputs, stream_mode="updates", config=config):
@@ -60,7 +55,7 @@ class AgentEngine:
                                     "desc": f"🤖 决定调用工具: {tc['name']}"
                                 }
                                 traces.append(item)
-                                yield {"event": "tool_call", "data": {
+                                yield {"event": ev.TOOL_CALL, "data": {
                                     "name": tc["name"], "args": tc["args"],
                                     "time": timestamp, "desc": item["desc"]
                                 }}
@@ -70,7 +65,7 @@ class AgentEngine:
                             last_ai_content = msg.content
                             item = {"type": "text", "time": timestamp, "desc": "💬 模型直接回答"}
                             traces.append(item)
-                            yield {"event": "text_done", "data": {"time": timestamp, "desc": item["desc"]}}
+                            yield {"event": ev.TEXT_DONE, "data": {"time": timestamp, "desc": item["desc"]}}
 
                     elif node_name == "tools":
                         content = str(msg.content)
@@ -80,30 +75,52 @@ class AgentEngine:
                             "desc": "⚙️ 工具执行完毕", "preview": preview
                         }
                         traces.append(item)
-                        yield {"event": "tool_result", "data": {"preview": preview, "time": timestamp, "desc": item["desc"]}}
+                        yield {"event": ev.TOOL_RESULT,
+                               "data": {"preview": preview, "time": timestamp, "desc": item["desc"]}}
 
         except Exception as e:
             log.error(f"❌ [引擎] 运行崩溃: {e}")
-            error_text = f"\n\n❌ **系统提示：连接大模型失败，请检查您的网络或代理是否开启。**\n(错误详情: {str(e)})"
-            yield {"event": "meta", "data": {"status": "error", "traces": traces}}
-            yield {"event": "text", "data": {"text": error_text}}
-            return
+            status = "error"
+            error_text = (
+                f"\n\n❌ **系统提示：连接大模型失败，请检查您的网络或代理是否开启。**\n"
+                f"(错误详情: {str(e)})"
+            )
+            yield {"event": ev.META, "data": {"status": "error", "traces": traces}}
+            yield {"event": ev.TEXT, "data": {"text": error_text}}
 
-        # 图跑完，取最终状态
-        current_state = self.graph.get_state(config)
-        final_response = last_ai_content or last_finish_summary
-        if not final_response:
-            final_response = "（模型未返回文本内容）"
+        finally:
+            if not saved:
+                all_messages = []
+                try:
+                    current_state = self.graph.get_state(config)
+                    all_messages = current_state.values.get("messages", []) or []
+                except Exception as ge:
+                    log.warning(f"⚠️ [引擎] finally 取状态失败: {ge}")
 
-        result = {
-            "status": "done",
-            "response": final_response,
-            "all_messages": current_state.values.get("messages", []),
-        }
-        self._save(session_id, result)
+                if status == "done":
+                    final_response = last_ai_content or last_finish_summary
+                    if not final_response:
+                        final_response = "（模型未返回文本内容）"
+                elif status == "error":
+                    final_response = error_text or ""
+                else:
+                    final_response = last_ai_content or last_finish_summary or ""
 
-        yield {"event": "meta", "data": {"status": "done", "traces": traces}}
-        yield {"event": "text", "data": {"text": final_response}}
+                result = {
+                    "status": status,
+                    "response": final_response,
+                    "all_messages": all_messages,
+                }
+                self._save(session_id, result)
+                saved = True
+
+        if status == "done":
+            current_state = self.graph.get_state(config)
+            final_response = last_ai_content or last_finish_summary
+            if not final_response:
+                final_response = "（模型未返回文本内容）"
+            yield {"event": ev.META, "data": {"status": "done", "traces": traces}}
+            yield {"event": ev.TEXT, "data": {"text": final_response}}
 
     async def _execute(self, config, inputs, *, collect_trace: bool = False):
         """非流式执行器：跑图并收集最终响应、轨迹。返回 (result_dict, traces)。"""
@@ -166,6 +183,9 @@ class AgentEngine:
         return result, traces
 
     def _save(self, session_id: str, result: dict):
-        if result["status"] == "done":
+        # 放宽到 done / interrupted：断线也保留已执行的工具消息
+        if result["status"] in ("done", "interrupted"):
+            if not result.get("all_messages"):
+                return  # 没有可存的消息，跳过
             self.memory_store.save_session_history(session_id, result["all_messages"])
             self.memory_store.save_execution_trace(session_id, result["all_messages"])

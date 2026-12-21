@@ -4,7 +4,7 @@ import asyncio
 from typing import Annotated, TypedDict
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
-from langchain_core.messages import ToolMessage, AIMessage
+from langchain_core.messages import ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from core.registry import get, trigger_hook, Events
@@ -79,7 +79,7 @@ def build_react_graph():
         last_msg = state["messages"][-1]
 
         tool_provider: ToolProviderProtocol = get("tool.provider", expect=ToolProviderProtocol)
-        active_tools = await tool_provider.get_tools()
+        active_tools = tool_provider.get_tools_cached()
         tool_map = {t.name: t for t in active_tools}
 
         max_tools = NATIVE_CONF["max_tools_per_turn"]

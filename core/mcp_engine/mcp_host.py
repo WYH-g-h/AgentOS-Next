@@ -13,6 +13,7 @@ __all__ = [
     "get_external_plugins_tools",
     "get_cached_external_tools",
     "get_all_active_tools",
+    "get_all_active_tools_cached",
     "ToolProvider",
 ]
 
@@ -38,6 +39,26 @@ def get_all_active_tools(user_query: str = ""):
 
     return active_tools
 
+def get_all_active_tools_cached(user_query: str = ""):
+    """
+    同步版：只用当前缓存（不触发外部插件重连）。
+    供 tools_node 用——工具执行阶段不该阻塞在 30s 的 MCP 重连上。
+    """
+    custom_tools = get_custom_tools()
+    standard_tools = get_cached_external_tools()
+    blocked_names = ["write_file", "edit_file", "read_file"]
+    valid_standard_tools = [t for t in standard_tools if t.name not in blocked_names]
+
+    active_tools = custom_tools + valid_standard_tools
+
+    if not IS_CLOUD:
+        blocked_for_local = ["run_shell", "python_execute", "call_api"]
+        filtered_custom = [t for t in custom_tools if t.name not in blocked_for_local]
+        filtered_standard = [t for t in valid_standard_tools if t.name not in blocked_for_local]
+        return filtered_custom + filtered_standard
+
+    return active_tools
+
 
 class ToolProvider:
     """
@@ -52,3 +73,7 @@ class ToolProvider:
         except Exception as e:
             log.error(f"  -> ⚠️ [MCP Host] 刷新外部工具失败: {e}")
         return get_all_active_tools()
+
+    def get_tools_cached(self):
+        """同步：只用当前缓存（tools_node 执行阶段用，不阻塞）"""
+        return get_all_active_tools_cached()
