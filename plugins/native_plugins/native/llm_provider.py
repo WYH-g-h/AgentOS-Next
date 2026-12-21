@@ -1,7 +1,6 @@
 # plugins/native_plugins/native/llm_provider.py
 import os
 from core.logger import log
-from core.registry import get
 from core.native.llm_models import MODELS
 from core.native.config import DEFAULT_MODEL
 
@@ -17,12 +16,14 @@ class LLMProvider:
             return name
         if DEFAULT_MODEL:
             return DEFAULT_MODEL  # 环境变量优先
+        '''TODO: 待实现system.profile服务后启用（当前未注册，get会抛KeyError被吞）
         try:
             prof = get("system.profile").current()
             if prof.get("model"):
                 return prof["model"]
         except Exception:
             pass
+        '''
         return next(iter(MODELS.keys()), "deepseek-chat")
 
     def get(self, name: str | None = None):

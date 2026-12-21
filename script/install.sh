@@ -22,7 +22,7 @@ fi
 # 3. 激活并安装依赖
 source .venv/bin/activate
 echo "📦 [2/3] 正在检查并安装核心依赖..."
-pip install -r requirements.txt
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 # 4. 配置环境变量提示
 if [ -z "$DEEPSEEK_API_KEY" ]; then

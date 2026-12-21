@@ -1,18 +1,32 @@
 # api_server.py
+from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import json
 
 from sse_starlette.sse import EventSourceResponse
 
 from core.bootstrap import bootstrap
+from core import events as ev
 
-rt = bootstrap()
-agent_engine = rt.engine
+_rt = None
+agent_engine = None
 
-app = FastAPI(title="AgentOS API", description="微内核 Agent 后端接口")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global _rt, agent_engine
+    _rt = bootstrap()
+    agent_engine = _rt.engine
+    yield
+
+
+app = FastAPI(
+    title="AgentOS API",
+    description="微内核 Agent 后端接口",
+    lifespan=lifespan,
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -47,17 +61,10 @@ async def chat_stream(req: ChatRequest):
     async def event_generator():
         try:
             async for chunk in agent_engine.stream_trace(req.session_id, req.query):
-                ev = chunk.get("event", "message")
-                data = chunk.get("data", {})
-                if ev == "text":
-                    yield {"event": "message", "data": data.get("text", "")}
-                elif ev == "meta":
-                    yield {"event": "meta", "data": json.dumps(data, ensure_ascii=False)}
-                else:
-                    yield {"event": ev, "data": json.dumps(data, ensure_ascii=False)}
-            yield {"event": "end", "data": "done"}
+                yield ev.format_sse(chunk)
+            yield ev.format_sse({"event": ev.END, "data": {}})
         except Exception as e:
-            yield {"event": "error", "data": str(e)}
+            yield ev.format_sse({"event": ev.ERROR, "data": str(e)})
 
     return EventSourceResponse(event_generator())
 

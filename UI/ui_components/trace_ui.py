@@ -1,4 +1,4 @@
-# ui_components/trace_ui.py
+# UI/ui_components/trace_ui.py
 import streamlit as st
 
 

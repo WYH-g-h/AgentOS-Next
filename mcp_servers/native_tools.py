@@ -16,6 +16,9 @@ from core.native.config import TIME_LIMIT, ALLOW_INSECURE_SSL
 _paths = PathService()
 WORKSPACE_DIR = _paths.workspace_dir
 
+# 后台子进程句柄（MCP Server 退出时清理）
+_BACKGROUND_PROCS = []
+
 
 def _safe_join(base: str, target: str) -> str:
     """防路径穿越"""
@@ -148,8 +151,14 @@ def run_shell(command: str, is_background: bool = False) -> str:
         raise FileNotFoundError(f"找不到网页文件: {file_path}")
 
     if is_background:
-        subprocess.Popen(command, shell=True, cwd=safe_cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return "命令已转入后台启动。"
+        proc = subprocess.Popen(
+            command, shell=True, cwd=safe_cwd,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        _BACKGROUND_PROCS.append(proc)
+        # 顺手清理已结束的
+        _BACKGROUND_PROCS[:] = [p for p in _BACKGROUND_PROCS if p.poll() is None]
+        return f"命令已转入后台启动（PID {proc.pid}）。"
 
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"

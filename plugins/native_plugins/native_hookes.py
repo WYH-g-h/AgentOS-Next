@@ -9,6 +9,7 @@ import urllib.parse
 from core.registry import hook, get, Events
 from core.logger import log
 from core.definitions.sandbox import SandboxProtocol
+from core.definitions.env_provider import EnvProviderProtocol
 
 
 @hook(Events.BEFORE_TOOL, hook_id="native_sandbox")
@@ -19,11 +20,11 @@ def native_sandbox_interceptor(tool_name: str, args: dict):
         return f"❌ [沙箱拦截] {denied_reason}"
 
     if tool_name == "call_api":
-        env_provider = get("system.env")
+        env_provider: EnvProviderProtocol = get("system.env", expect=EnvProviderProtocol)
         api_credentials = env_provider.scan_credentials()
 
         parsed = urllib.parse.urlparse(args.get("url", ""))
-        domain = parsed.netloc
+        domain = (parsed.hostname or "").lower()
 
         if domain in api_credentials:
             headers = json.loads(args.get("headers_json", "{}"))

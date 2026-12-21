@@ -10,6 +10,9 @@ from core.registry import hook, get, Events
 from core.logger import log
 
 # 本地 9 工具（这些走 fs_*/run_shell/python_execute，相对路径已基于 workspace，不需要改写）
+# ⚠️ 维护提示：新增本地 @tool 时需同步加入此集合，否则 external_tool_path_fix 会
+#    把它当外部工具改写路径参数（导致 workspace 路径被重复拼接）。
+#    当前只有少数元工具，手工同步成本可接受。
 _LOCAL_TOOLS = {
     "fs_read", "fs_write", "fs_append", "fs_list",
     "run_shell", "python_execute", "call_api",
@@ -45,7 +48,7 @@ def blender_cwd_fix(tool_name: str, args: dict):
         return None
 
     try:
-        ws = get("system.paths").workspace_dir
+        ws = get("system.paths").workspace_dir # PathService 非 Protocol，裸取
     except Exception:
         return None
 
@@ -83,7 +86,7 @@ def external_tool_path_fix(tool_name: str, args: dict):
         return None
 
     try:
-        ws = get("system.paths").workspace_dir
+        ws = get("system.paths").workspace_dir # PathService 非 Protocol，裸取
     except Exception:
         return None
 

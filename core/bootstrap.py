@@ -18,6 +18,11 @@ _bootstrapped: Runtime | None = None
 
 
 def bootstrap(packages=("plugins",)) -> Runtime:
+    """
+        packages 里的包会被递归扫描（pkgutil.walk_packages），
+        所以 "plugins" 能覆盖 plugins.native_plugins / plugins.external_plugins
+        下的所有模块。
+    """
     global _bootstrapped
     if _bootstrapped is not None:
         return _bootstrapped

@@ -7,6 +7,57 @@ from core.logger import log
 from core import events as ev
 
 
+def _parse_event(event: dict) -> list[dict]:
+    """把 graph.astream 的一个 update event 解析成统一条目列表（stream_trace / _execute 共用）。"""
+    out = []
+    for node_name, state_update in event.items():
+        if not state_update or "messages" not in state_update:
+            continue
+        msg = state_update["messages"][-1]
+        timestamp = time.strftime("%H:%M:%S", time.localtime())
+
+        if node_name == "agent" and isinstance(msg, AIMessage):
+            if getattr(msg, "tool_calls", []):
+                for tc in msg.tool_calls:
+                    item = {
+                        "type": "tool_call", "time": timestamp,
+                        "name": tc["name"], "args": tc["args"],
+                        "desc": f"🤖 决定调用工具: {tc['name']}"
+                    }
+                    out.append({
+                        "item": item,
+                        "event": {"event": ev.TOOL_CALL, "data": {
+                            "name": tc["name"], "args": tc["args"],
+                            "time": timestamp, "desc": item["desc"]}},
+                        "ai_content": "",
+                        "finish_summary": tc["args"].get("summary", "") if tc["name"] == "finish_task" else "",
+                    })
+            # 独立 if：同轮 tool_calls + content 都不丢
+            if msg.content:
+                item = {"type": "text", "time": timestamp, "desc": "💬 模型直接回答"}
+                out.append({
+                    "item": item,
+                    "event": {"event": ev.TEXT_DONE, "data": {"time": timestamp, "desc": item["desc"]}},
+                    "ai_content": msg.content,
+                    "finish_summary": "",
+                })
+
+        elif node_name == "tools":
+            content = str(msg.content)
+            preview = content[:100] + "..." if len(content) > 100 else content
+            item = {
+                "type": "tool_result", "time": timestamp,
+                "desc": "⚙️ 工具执行完毕", "preview": preview
+            }
+            out.append({
+                "item": item,
+                "event": {"event": ev.TOOL_RESULT, "data": {"preview": preview, "time": timestamp, "desc": item["desc"]}},
+                "ai_content": "",
+                "finish_summary": "",
+            })
+    return out
+
+
 class AgentEngine:
     def __init__(self):
         self.graph = get("graph.builder")
@@ -19,7 +70,6 @@ class AgentEngine:
         }
 
     async def chat(self, session_id: str, user_input: str) -> dict:
-        """非流式对话，返回 result dict。"""
         config = self.get_config(session_id)
         inputs = {"messages": [HumanMessage(content=user_input)], "steps": 0}
         result, _ = await self._execute(config, inputs, collect_trace=False)
@@ -39,44 +89,13 @@ class AgentEngine:
 
         try:
             async for event in self.graph.astream(inputs, stream_mode="updates", config=config):
-                for node_name, state_update in event.items():
-                    if not state_update or "messages" not in state_update:
-                        continue
-
-                    msg = state_update["messages"][-1]
-                    timestamp = time.strftime("%H:%M:%S", time.localtime())
-
-                    if node_name == "agent" and isinstance(msg, AIMessage):
-                        if getattr(msg, "tool_calls", []):
-                            for tc in msg.tool_calls:
-                                item = {
-                                    "type": "tool_call", "time": timestamp,
-                                    "name": tc["name"], "args": tc["args"],
-                                    "desc": f"🤖 决定调用工具: {tc['name']}"
-                                }
-                                traces.append(item)
-                                yield {"event": ev.TOOL_CALL, "data": {
-                                    "name": tc["name"], "args": tc["args"],
-                                    "time": timestamp, "desc": item["desc"]
-                                }}
-                                if tc["name"] == "finish_task":
-                                    last_finish_summary = tc["args"].get("summary", "")
-                        elif msg.content:
-                            last_ai_content = msg.content
-                            item = {"type": "text", "time": timestamp, "desc": "💬 模型直接回答"}
-                            traces.append(item)
-                            yield {"event": ev.TEXT_DONE, "data": {"time": timestamp, "desc": item["desc"]}}
-
-                    elif node_name == "tools":
-                        content = str(msg.content)
-                        preview = content[:100] + "..." if len(content) > 100 else content
-                        item = {
-                            "type": "tool_result", "time": timestamp,
-                            "desc": "⚙️ 工具执行完毕", "preview": preview
-                        }
-                        traces.append(item)
-                        yield {"event": ev.TOOL_RESULT,
-                               "data": {"preview": preview, "time": timestamp, "desc": item["desc"]}}
+                for entry in _parse_event(event):
+                    traces.append(entry["item"])
+                    if entry["ai_content"]:
+                        last_ai_content = entry["ai_content"]
+                    if entry["finish_summary"]:
+                        last_finish_summary = entry["finish_summary"]
+                    yield entry["event"]
 
         except Exception as e:
             log.error(f"❌ [引擎] 运行崩溃: {e}")
@@ -123,44 +142,19 @@ class AgentEngine:
             yield {"event": ev.TEXT, "data": {"text": final_response}}
 
     async def _execute(self, config, inputs, *, collect_trace: bool = False):
-        """非流式执行器：跑图并收集最终响应、轨迹。返回 (result_dict, traces)。"""
         traces = []
         last_ai_content = ""
         last_finish_summary = ""
 
         try:
             async for event in self.graph.astream(inputs, stream_mode="updates", config=config):
-                for node_name, state_update in event.items():
-                    if not state_update or "messages" not in state_update:
-                        continue
-
-                    msg = state_update["messages"][-1]
-                    timestamp = time.strftime("%H:%M:%S", time.localtime())
-
-                    if node_name == "agent" and isinstance(msg, AIMessage):
-                        if getattr(msg, "tool_calls", []):
-                            for tc in msg.tool_calls:
-                                if collect_trace:
-                                    traces.append({
-                                        "type": "tool_call", "time": timestamp,
-                                        "name": tc["name"], "args": tc["args"],
-                                        "desc": f"🤖 决定调用工具: {tc['name']}"
-                                    })
-                                if tc["name"] == "finish_task":
-                                    last_finish_summary = tc["args"].get("summary", "")
-                        elif msg.content:
-                            last_ai_content = msg.content
-                            if collect_trace:
-                                traces.append({"type": "text", "time": timestamp, "desc": "💬 模型直接回答"})
-
-                    elif node_name == "tools":
-                        content = str(msg.content)
-                        if collect_trace:
-                            preview = content[:100] + "..." if len(content) > 100 else content
-                            traces.append({
-                                "type": "tool_result", "time": timestamp,
-                                "desc": "⚙️ 工具执行完毕", "preview": preview
-                            })
+                for entry in _parse_event(event):
+                    if collect_trace:
+                        traces.append(entry["item"])
+                    if entry["ai_content"]:
+                        last_ai_content = entry["ai_content"]
+                    if entry["finish_summary"]:
+                        last_finish_summary = entry["finish_summary"]
 
         except Exception as e:
             log.error(f"❌ [引擎] 运行崩溃: {e}")
@@ -183,9 +177,8 @@ class AgentEngine:
         return result, traces
 
     def _save(self, session_id: str, result: dict):
-        # 放宽到 done / interrupted：断线也保留已执行的工具消息
         if result["status"] in ("done", "interrupted"):
             if not result.get("all_messages"):
-                return  # 没有可存的消息，跳过
+                return
             self.memory_store.save_session_history(session_id, result["all_messages"])
             self.memory_store.save_execution_trace(session_id, result["all_messages"])

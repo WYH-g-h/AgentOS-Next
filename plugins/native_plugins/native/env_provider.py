@@ -10,8 +10,13 @@ class EnvProvider(EnvProviderProtocol):
 
     def scan_credentials(self) -> dict:
         """
-        扫描所有相关凭证，返回 {域名: {Header Key: Header Value}} 格式的映射表
-        这个通常只在系统启动时调用一次
+        扫描所有相关凭证，返回 {域名: {Header Key: Header Value}} 格式的映射表。
+
+        注意：
+        - GitHub 惯用 `Authorization: token <token>`，这里用 Bearer 对公开接口
+          (/users/octocat 等) 无影响；若未来需写权限，建议改为 `token` 前缀。
+        - `api.weather.com` 非标准天气 API（wttr.in / api.weather.gov 才是），
+          仅作占位示例，实际使用前请替换为真实域名。
         """
         creds = {}
         github_token = self.get_secret("GITHUB_TOKEN")

@@ -1,6 +1,7 @@
 import os
 import json
 import shutil
+import yaml
 from core.native.paths import PathService
 from core.logger import log
 from core.definitions.workspace import WorkspaceProtocol
@@ -32,7 +33,6 @@ class LocalFileWorkspace(WorkspaceProtocol):
 
     def list_skills(self) -> list:
         """扫描技能元数据（按 SKILL.md 目录 mtime 缓存失效）。"""
-        import yaml
         skills_root = self.paths.mem_agent_skills
         if not os.path.exists(skills_root):
             self._skills_cache = []

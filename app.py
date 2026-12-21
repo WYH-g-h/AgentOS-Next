@@ -3,6 +3,8 @@ import streamlit as st
 import nest_asyncio
 from core.bootstrap import bootstrap
 
+st.set_page_config(page_title="Agent OS", page_icon="🤖", layout="centered")
+
 
 @st.cache_resource
 def init_system():
@@ -24,7 +26,7 @@ ui_registry.register_ui("sidebar", "file_upload", file_upload_ui.render)
 ui_registry.register_ui("main", "chat", chat_ui.render)
 ui_registry.register_ui("sidebar", "artifacts", artifacts_ui.render)
 
-st.set_page_config(page_title="Agent OS", page_icon="🤖", layout="centered")
+
 st.title("🤖 My Agent OS")
 st.caption("底层引擎：LangGraph + MCP + 文件系统记忆")
 

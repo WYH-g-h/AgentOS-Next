@@ -34,3 +34,13 @@ dist
 workspace/memory/sessions
 workspace/memory/traces
 workspace/outputs/*
+
+# 临时测试/日志文件
+test_*.py
+body*.json
+write_body.py
+*.txt
+!requirements.txt
+
+# 本地模型配置覆盖（运行时挂载或环境变量）
+config/models.json
