@@ -31,3 +31,5 @@
 - 2026-12-18：新增 L-20261218-01 沙箱内 Python 执行与浏览器自动化
 
 > 最后更新: 2026-12-18
+
+| L-20261222-01 | Blender MCP 建模 | 节点按 bl_idname 取、灯光属性先 hasattr、渲染图要 copy 回 outputs | `blender_mcp_pitfalls.md` |

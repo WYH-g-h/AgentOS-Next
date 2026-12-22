@@ -69,16 +69,41 @@ class AgentEngine:
             "recursion_limit": NATIVE_CONF["recursion_limit"],
         }
 
+    def _build_inputs(self, session_id: str, user_input: str) -> dict:
+        """
+        构造图 inputs。
+        若 checkpointer（MemorySaver 内存态）里该 session 无状态（比如进程重启后），
+        用 RuntimeDB 的旧 history 兜底注入，保证续聊时模型能看到旧上下文。
+        """
+        msgs = [HumanMessage(content=user_input)]
+        try:
+            probe_config = self.get_config(session_id)
+            cur = self.graph.get_state(probe_config)
+            has_state = bool(cur and cur.values.get("messages"))
+        except Exception:
+            has_state = False
+
+        if not has_state:
+            try:
+                old_msgs = self.memory_store.load_session_history(session_id)
+                if old_msgs:
+                    msgs = old_msgs + msgs
+                    log.info(f"  -> ♻️ [引擎] 从 RuntimeDB 恢复历史 {len(old_msgs)} 条注入 inputs")
+            except Exception as e:
+                log.warning(f"  ⚠️ [引擎] 恢复历史失败: {e}")
+
+        return {"messages": msgs, "steps": 0}
+
     async def chat(self, session_id: str, user_input: str) -> dict:
         config = self.get_config(session_id)
-        inputs = {"messages": [HumanMessage(content=user_input)], "steps": 0}
+        inputs = self._build_inputs(session_id, user_input)
         result, _ = await self._execute(config, inputs, collect_trace=False)
         self._save(session_id, result)
         return result
 
     async def stream_trace(self, session_id: str, user_input: str):
         config = self.get_config(session_id)
-        inputs = {"messages": [HumanMessage(content=user_input)], "steps": 0}
+        inputs = self._build_inputs(session_id, user_input)
 
         traces = []
         last_ai_content = ""

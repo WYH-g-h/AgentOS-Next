@@ -11,8 +11,7 @@ class LocalFileWorkspace(WorkspaceProtocol):
     def __init__(self, paths: PathService | None = None):
         self.paths = paths or PathService()
         self.memory_dir   = self.paths.memory_dir
-        self.sessions_dir = self.paths.sessions_dir
-        self.traces_dir   = self.paths.traces_dir
+        self.runtime_dir  = self.paths.runtime_dir
         self._skills_cache = None
         self._skills_mtime = -1
 
@@ -93,9 +92,8 @@ class LocalFileWorkspace(WorkspaceProtocol):
             p.mem_agent_skills,
             p.mem_agent_mems,
             p.mem_agent_lessons,
-            p.sessions_dir,
-            p.traces_dir,
             p.outputs_dir,
+            p.runtime_dir,
         ]
         for d in dirs:
             if not os.path.exists(d):

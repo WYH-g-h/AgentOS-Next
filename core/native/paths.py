@@ -54,20 +54,21 @@ class PathService:
         self.workspace_dir = os.path.abspath(workspace_dir)
         os.makedirs(self.workspace_dir, exist_ok=True)
 
-        # ---- 记忆分区 ----
-        self.memory_dir          = os.path.join(self.workspace_dir, "memory")
-        self.mem_resources_dir   = os.path.join(self.memory_dir, "resources")
-        self.mem_user_dir        = os.path.join(self.memory_dir, "user")
-        self.mem_daily_logs      = os.path.join(self.memory_dir, "daily_logs")
-        self.mem_agent_dir       = os.path.join(self.memory_dir, "agent")
-        self.mem_agent_skills    = os.path.join(self.mem_agent_dir, "skills")
-        self.mem_agent_mems      = os.path.join(self.mem_agent_dir, "memories")
-        self.mem_agent_lessons   = os.path.join(self.mem_agent_dir, "lessons")
-        self.mcp_registry_file   = os.path.join(self.memory_dir, "mcp_registry.json")
+        # ---- 记忆分区（给模型读写） ----
+        self.memory_dir = os.path.join(self.workspace_dir, "memory")
+        self.mem_resources_dir = os.path.join(self.memory_dir, "resources")
+        self.mem_user_dir = os.path.join(self.memory_dir, "user")
+        self.mem_daily_logs = os.path.join(self.memory_dir, "daily_logs")
+        self.mem_agent_dir = os.path.join(self.memory_dir, "agent")
+        self.mem_agent_skills = os.path.join(self.mem_agent_dir, "skills")
+        self.mem_agent_mems = os.path.join(self.mem_agent_dir, "memories")
+        self.mem_agent_lessons = os.path.join(self.mem_agent_dir, "lessons")
+        self.mcp_registry_file = os.path.join(self.memory_dir, "mcp_registry.json")
         self.sandbox_policy_file = os.path.join(self.memory_dir, "sandbox_policy.json")
-        self.outputs_dir         = os.path.join(self.workspace_dir, "outputs")
-        self.sessions_dir        = os.path.join(self.memory_dir, "sessions")
-        self.traces_dir          = os.path.join(self.memory_dir, "traces")
+        self.outputs_dir = os.path.join(self.workspace_dir, "outputs")
+
+        # ---- 运行时状态（系统内部，模型不可通过 fs_* 访问） ----
+        self.runtime_dir = os.path.join(self.workspace_dir, ".runtime")
 
         # ---- 代码/资源位置 ----
         self.assets_dir          = os.path.join(self.base_dir, "assets")

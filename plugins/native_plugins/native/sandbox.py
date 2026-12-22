@@ -1,11 +1,12 @@
+# plugins/native_plugins/native/sandbox.py
 import re
 import json
 import os
+import ast
 import urllib.parse
 from core.definitions.sandbox import SandboxProtocol
 from core.registry import get
 from core.logger import log
-import ast
 
 # 🌟 核心黑名单（无论前面写了什么，只要包含这些，直接毙）
 DANGEROUS_PATTERNS = [
@@ -102,22 +103,50 @@ def _check_python_ast(code: str) -> str | None:
                 return f"禁止调用: {full_name}()"
 
             if full_name == "open":
-                # 只允许 open("工作区内相对路径")，禁止绝对路径和 ..
-                if not node.args:
-                    return "open() 必须传入文件路径。"
-                first = node.args[0]
-                if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                    p = first.value.replace("\\", "/")
+                # 放宽：允许动态路径（运行时由沙箱注入的 open 包装校验）
+                # 仅静态拦截明显越界的字符串字面量
+                if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    p = node.args[0].value.replace("\\", "/")
                     if p.startswith("/") or (len(p) >= 2 and p[1] == ":") or ".." in p.split("/"):
-                        return f"禁止 open() 访问工作区以外路径: {first.value}"
-                else:
-                    return "open() 的路径参数必须是字符串字面量（禁止动态拼接路径）。"
+                        return f"禁止 open() 访问工作区以外路径: {node.args[0].value}"
 
         # 4. 危险属性访问（.unlink / .rmdir）
         elif isinstance(node, ast.Attribute) and node.attr in _FORBIDDEN_ATTRS:
             return f"禁止访问危险方法: .{node.attr}()"
 
     return None
+
+
+# ==========================================
+# 运行时 open 包装（注入到 python_execute 代码头部）
+# ==========================================
+
+_OPEN_GUARD_MARKER = "# __AGENT_OPEN_GUARD__"
+
+
+def _build_open_guard(workspace_dir: str) -> str:
+    """
+    生成注入到 python_execute 代码头部的 open 包装。
+    运行时校验路径：
+      - 必须在 workspace 内
+      - 禁止访问 .runtime 内部状态目录
+    """
+    return (
+        f"{_OPEN_GUARD_MARKER}\n"
+        "import builtins as _b, os as _os\n"
+        "_real_open = _b.open\n"
+        f"_WORKSPACE = _os.path.abspath({workspace_dir!r})\n"
+        "def _safe_open(file, *a, **k):\n"
+        "    if isinstance(file, int):\n"
+        "        return _real_open(file, *a, **k)\n"
+        "    p = _os.path.abspath(_os.path.join(_os.getcwd(), str(file)))\n"
+        "    if not (p == _WORKSPACE or p.startswith(_WORKSPACE + _os.sep)):\n"
+        "        raise PermissionError(f'禁止访问工作区以外路径: {file}')\n"
+        "    if (_os.sep + '.runtime') in p:\n"
+        "        raise PermissionError('禁止访问 .runtime 内部状态目录')\n"
+        "    return _real_open(p, *a, **k)\n"
+        "_b.open = _safe_open\n"
+    )
 
 
 class LocalSandbox(SandboxProtocol):
@@ -128,6 +157,7 @@ class LocalSandbox(SandboxProtocol):
         self._policy_mtime = -1
         self._extra_commands: list[str] = []
         self._extra_domains: list[str] = []
+        self._workspace_dir = get("system.paths").workspace_dir
 
     def _load_policy(self):
         """读 memory/sandbox_policy.json（mtime 缓存）。文件只能追加白名单，不能删默认项。"""
@@ -172,7 +202,8 @@ class LocalSandbox(SandboxProtocol):
         return headers
 
     def confine(self, tool_name: str, args: dict) -> str | None:
-        """返回 None 代表放行，返回字符串代表拦截原因"""
+        """返回 None 代表放行，返回字符串代表拦截原因。
+        注：python_execute 放行时会原地修改 args["code"]（注入 open 运行时包装）。"""
         self._load_policy()
 
         # ================= 1. run_shell 拦截 =================
@@ -238,6 +269,10 @@ class LocalSandbox(SandboxProtocol):
                     f"请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
                 )
 
+            # 放行前注入运行时 open 包装（防动态路径逃逸 + 拦 .runtime）
+            if _OPEN_GUARD_MARKER not in code:
+                args["code"] = _build_open_guard(self._workspace_dir) + "\n" + code
+
         # ================= 3. call_api 拦截 =================
         elif tool_name == "call_api":
             url = args.get("url", "")
@@ -264,5 +299,8 @@ class LocalSandbox(SandboxProtocol):
             filepath = args.get("filepath") or args.get("dir_path") or ""
             if ".." in filepath.replace("\\", "/").split("/"):
                 return "禁止路径穿越（禁止使用 ../）。"
+            norm = filepath.replace("\\", "/").strip("/")
+            if norm == ".runtime" or norm.startswith(".runtime/"):
+                return "禁止访问系统运行时目录（.runtime）。"
 
         return None

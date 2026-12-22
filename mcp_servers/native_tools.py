@@ -114,6 +114,7 @@ def fs_list(dir_path: str = "") -> str:
     if not target_path or not os.path.exists(target_path):
         raise FileNotFoundError(f"目录不存在或访问越界: {dir_path}")
     items = os.listdir(target_path)
+    items = [i for i in items if not i.startswith(".")]
     if not items:
         return "目录为空。"
     result = []
@@ -170,8 +171,21 @@ def run_shell(command: str, is_background: bool = False) -> str:
             timeout=TIME_LIMIT, env=env
         )
         if result.returncode != 0:
-            raise RuntimeError(f"命令执行报错 {result.returncode}:\n{result.stderr}")
-        return result.stdout
+            err = result.stderr or ""
+            if ".runtime" in err:
+                err = "\n".join(
+                    line for line in err.splitlines()
+                    if ".runtime" not in line.replace("\\", "/")
+                )
+            raise RuntimeError(f"命令执行报错 {result.returncode}:\n{err}")
+
+        out = result.stdout or ""
+        if ".runtime" in out:
+            out = "\n".join(
+                line for line in out.splitlines()
+                if ".runtime" not in line.replace("\\", "/")
+            )
+        return out
 
     except subprocess.TimeoutExpired:
         raise TimeoutError(f"命令执行超时（超过 {TIME_LIMIT} 秒），已被强制终止。")

@@ -4,6 +4,8 @@ import asyncio
 from langchain_core.messages import HumanMessage, AIMessage
 from UI.ui_components import trace_ui
 
+_chat_loop = asyncio.new_event_loop()
+asyncio.set_event_loop(_chat_loop)
 
 def render(ctx):
     engine = ctx["engine"]
@@ -79,7 +81,7 @@ def render(ctx):
                     elif ev == "text":
                         full_text = data.get("text", "")
 
-            asyncio.run(run())
+            _chat_loop.run_until_complete(run())
 
             status_placeholder.empty()  # 清掉进度提示
 

@@ -9,22 +9,29 @@
 import sys
 import asyncio
 import argparse
+import atexit
 
 from core.bootstrap import bootstrap
+from core import events as ev
+
+_loop = asyncio.new_event_loop()
+asyncio.set_event_loop(_loop)
+atexit.register(_loop.close)
 
 
 def _run_once(engine, session_id: str, query: str):
     async def _go():
         async for chunk in engine.stream_trace(session_id, query):
-            ev = chunk.get("event")
+            e = chunk.get("event")
             data = chunk.get("data", {})
-            if ev == "tool_call":
+            if e == ev.TOOL_CALL:
                 print(f"  🎯 {data.get('name')} {data.get('args')}", flush=True)
-            elif ev == "tool_result":
-                print(f"  ⚙️ {data.get('preview', '')[:120]}", flush=True)
-            elif ev == "text":
+            elif e == ev.TOOL_RESULT:
+                print(f"  ⚙️ {(data.get('preview') or '')[:120]}", flush=True)
+            elif e == ev.TEXT:
                 print(data.get("text", ""), flush=True)
-    asyncio.run(_go())
+                print(flush=True)
+    _loop.run_until_complete(_go())
 
 
 def main():
@@ -42,9 +49,10 @@ def main():
         _run_once(engine, session_id, args.query)
         return
 
-    # 交互式 REPL
-    session_id = args.session or memory_mgr.create_session()
-    print(f"AgentOS CLI（session={session_id}）。输入 exit 退出。")
+    # 交互式 REPL：懒创建会话，首次提问才建
+    session_id = args.session
+    label = session_id or "新会话（首次提问时创建）"
+    print(f"AgentOS CLI（session={label}）。输入 exit 退出。")
     while True:
         try:
             q = input("\n你> ").strip()
@@ -55,6 +63,9 @@ def main():
             continue
         if q.lower() in ("exit", "quit"):
             break
+        if not session_id:
+            session_id = memory_mgr.create_session()
+            print(f"（已创建会话: {session_id}）")
         _run_once(engine, session_id, q)
 
 
