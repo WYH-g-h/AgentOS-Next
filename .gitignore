@@ -42,3 +42,4 @@ workspace/outputs/*
 /workspace/memory/sandbox_policy.json
 /workspace/memory/agent/skills/
 /docs/enterprise-readiness.md
+/workspace/
