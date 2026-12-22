@@ -80,6 +80,10 @@ def main():
                 print(json.dumps({"status": "error", "result": "JSON 格式错误"}), flush=True)
             except Exception as e:
                 print(json.dumps({"status": "error", "result": f"执行出错: {str(e)}"}), flush=True)
+
+    except KeyboardInterrupt:
+        pass
+
     finally:
         _cleanup_background()
 
