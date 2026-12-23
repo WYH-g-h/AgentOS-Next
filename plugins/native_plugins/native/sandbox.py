@@ -7,6 +7,7 @@ import urllib.parse
 from core.definitions.sandbox import SandboxProtocol
 from core.registry import get
 from core.logger import log
+from core.definitions.paths import PathServiceProtocol
 
 # 🌟 核心黑名单
 DANGEROUS_PATTERNS = [
@@ -166,7 +167,7 @@ class LocalSandbox(SandboxProtocol):
         self._extra_commands: list[str] = []
         self._extra_domains: list[str] = []
         self._extra_methods: list[str] = []
-        self._workspace_dir = get("system.paths").workspace_dir
+        self._workspace_dir = get("system.paths", expect=PathServiceProtocol).workspace_dir
 
     def _load_policy(self):
         if not os.path.exists(self._policy_path):

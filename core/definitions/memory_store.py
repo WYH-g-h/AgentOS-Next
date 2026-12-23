@@ -1,9 +1,18 @@
-# core/definitions/memory_store.py
-from typing import Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable, TypedDict
+
+
+class SessionInfo(TypedDict):
+    id: str
+    name: str
+    mtime: float
+    message_count: int
+    tool_call_count: int
+    token_total: int
+
 
 @runtime_checkable
 class MemoryStoreProtocol(Protocol):
-    def list_sessions(self) -> list: ...
+    def list_sessions(self) -> list[SessionInfo]: ...
     def create_session(self, name: str = ...) -> str: ...
     def delete_session(self, session_id: str) -> None: ...
     def rename_session(self, session_id: str, name: str) -> None: ...

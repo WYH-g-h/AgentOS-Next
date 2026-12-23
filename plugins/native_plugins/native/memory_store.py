@@ -6,13 +6,14 @@ from core.native.config import NATIVE_CONF
 from core.registry import get
 from core.definitions.memory_store import MemoryStoreProtocol
 from plugins.native_plugins.native.runtime_db import RuntimeDB
+from core.definitions.paths import PathServiceProtocol
 
 
 class MemoryStore(MemoryStoreProtocol):
     def __init__(self, workspace):
         self.workspace = workspace
         self.tokenizer = get("system.tokenizer")
-        self.db = RuntimeDB(os.path.join(get("system.paths").runtime_dir, "state.db"))
+        self.db = RuntimeDB(os.path.join(get("system.paths", expect=PathServiceProtocol).runtime_dir, "state.db"))
 
     def list_sessions(self) -> list:
         return self.db.list_sessions()

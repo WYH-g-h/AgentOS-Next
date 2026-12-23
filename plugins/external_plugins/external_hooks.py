@@ -8,7 +8,7 @@ import os
 
 from core.registry import hook, get, Events
 from core.logger import log
-
+from core.definitions.paths import PathServiceProtocol
 # 本地 9 工具（这些走 fs_*/run_shell/python_execute，相对路径已基于 workspace，不需要改写）
 # 当前分布：mcp_servers/meta_tools.py（run_shell/python_execute/call_api）
 #          mcp_servers/efficiency_tools.py（fs_*/finish_task/get_current_date）
@@ -49,7 +49,7 @@ def blender_cwd_fix(tool_name: str, args: dict):
         return None
 
     try:
-        ws = get("system.paths").workspace_dir # PathService 非 Protocol，裸取
+        ws = get("system.paths", expect=PathServiceProtocol).workspace_dir
     except Exception:
         return None
 
@@ -87,7 +87,7 @@ def external_tool_path_fix(tool_name: str, args: dict):
         return None
 
     try:
-        ws = get("system.paths").workspace_dir # PathService 非 Protocol，裸取
+        ws = get("system.paths", expect=PathServiceProtocol).workspace_dir
     except Exception:
         return None
 
