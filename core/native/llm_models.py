@@ -19,6 +19,7 @@ DEFAULT_MODELS = {
         "api_key_env": "DEEPSEEK_API_KEY",
         "temperature": 0.1,
         "max_tokens": 4096,
+        "context_window": 1048576,
     },
     "deepseek-reasoner": {
         "provider": "openai_compat",
@@ -27,6 +28,7 @@ DEFAULT_MODELS = {
         "api_key_env": "DEEPSEEK_API_KEY",
         "temperature": 0.1,
         "max_tokens": 4096,
+        "context_window": 1048576,
     },
     "deepseek-v4-flash-vision-exp": {
         "provider": "openai_compat",
@@ -35,6 +37,7 @@ DEFAULT_MODELS = {
         "api_key_env": "DEEPSEEK_API_KEY",
         "temperature": 0.1,
         "max_tokens": 4096,
+        "context_window": 1048576,
     },
     "gpt-4o-mini": {
         "provider": "openai_compat",
@@ -43,11 +46,13 @@ DEFAULT_MODELS = {
         "api_key_env": "OPENAI_API_KEY",
         "temperature": 0.1,
         "max_tokens": 4096,
+        "context_window": 128000,
     },
     "qwen3.5:9b": {
         "provider": "ollama",
         "model": "qwen3.5:9b",
         "num_ctx": 8192,
+        "context_window": 8192,
     },
 }
 

@@ -20,6 +20,7 @@ from plugins.native_plugins.native.sandbox import LocalSandbox
 from plugins.native_plugins.native.prompt_provider import PromptProvider
 from plugins.native_plugins.native.tokenizer import Tokenizer
 from plugins.native_plugins.native.llm_provider import LLMProvider
+from plugins.native_plugins.native.context_compressor import ContextCompressor
 
 
 @service("system.paths")
@@ -92,3 +93,7 @@ def build_prompt_provider():
 @service("system.tokenizer")
 def build_tokenizer():
     return Tokenizer(get("system.paths"))
+
+@service("context.compressor")
+def build_context_compressor():
+    return ContextCompressor()
