@@ -4,9 +4,9 @@ from core.registry import scan_and_load, ALL_TOOLS_REGISTRY
 
 
 def _cleanup_background():
-    """清理 native_tools 里启动的后台子进程。"""
+    """清理 meta_tools 里启动的后台子进程。"""
     try:
-        from mcp_servers.native_tools import _BACKGROUND_PROCS
+        from mcp_servers.meta_tools import _BACKGROUND_PROCS
     except Exception:
         return
     for p in _BACKGROUND_PROCS:

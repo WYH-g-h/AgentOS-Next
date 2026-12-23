@@ -10,9 +10,10 @@ from core.registry import hook, get, Events
 from core.logger import log
 
 # 本地 9 工具（这些走 fs_*/run_shell/python_execute，相对路径已基于 workspace，不需要改写）
+# 当前分布：mcp_servers/meta_tools.py（run_shell/python_execute/call_api）
+#          mcp_servers/efficiency_tools.py（fs_*/finish_task/get_current_date）
 # ⚠️ 维护提示：新增本地 @tool 时需同步加入此集合，否则 external_tool_path_fix 会
 #    把它当外部工具改写路径参数（导致 workspace 路径被重复拼接）。
-#    当前只有少数元工具，手工同步成本可接受。
 _LOCAL_TOOLS = {
     "fs_read", "fs_write", "fs_append", "fs_list",
     "run_shell", "python_execute", "call_api",

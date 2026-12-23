@@ -152,7 +152,11 @@ class LocalFileWorkspace(WorkspaceProtocol):
             os.makedirs(os.path.dirname(p.sandbox_policy_file), exist_ok=True)
             with open(p.sandbox_policy_file, "w", encoding="utf-8") as f:
                 json.dump(
-                    {"extra_allowed_commands": [], "extra_allowed_domains": []},
+                    {
+                        "extra_allowed_commands": [],
+                        "extra_allowed_domains": [],
+                        "extra_allowed_methods": [],
+                    },
                     f, ensure_ascii=False, indent=2
                 )
             log.info("  -> 📁 [Workspace] 初始化沙箱策略文件: sandbox_policy.json")

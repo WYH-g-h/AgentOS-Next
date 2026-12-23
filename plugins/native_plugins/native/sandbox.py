@@ -8,7 +8,7 @@ from core.definitions.sandbox import SandboxProtocol
 from core.registry import get
 from core.logger import log
 
-# 🌟 核心黑名单（无论前面写了什么，只要包含这些，直接毙）
+# 🌟 核心黑名单
 DANGEROUS_PATTERNS = [
     r"rm\s+-rf", r"mkfs", r"dd\s+if=", r"del\s+/[fsq]",
     r"format\s+[a-zA-Z]:", r"shutdown", r"taskkill",
@@ -16,7 +16,7 @@ DANGEROUS_PATTERNS = [
     r"drop\s+database", r"truncate\s+table"
 ]
 
-# 🌟 默认白名单（不可被 sandbox_policy.json 移除，只能被追加）
+# 🌟 默认白名单（不可被 sandbox_policy.json 移除，只能追加）
 ALLOWED_COMMANDS = [
     "dir", "ls", "start", "echo", "type", "cat", "mkdir", "copy", "move",
     "git", "npm", "node", "npx", "curl", "tar", "unzip", "findstr",
@@ -28,7 +28,10 @@ ALLOWED_DOMAINS = [
     "restapi.amap.com", "api.tencentcloudapi.com",
 ]
 
-# 🌟 子命令级黑名单（即使命令在白名单里，这些子操作也拦）
+# 🌟 默认允许的 HTTP 方法（可被 extra_allowed_methods 追加）
+DEFAULT_ALLOWED_METHODS = ["GET", "HEAD", "OPTIONS"]
+
+# 🌟 子命令级黑名单
 SUBCOMMAND_DENY = {
     "git": ["push", "reset", "clean", "rebase", "filter-branch", "checkout"],
     "npm": ["publish", "unpublish"],
@@ -37,7 +40,7 @@ SUBCOMMAND_DENY = {
     "curl": ["-x", "--request", "-d", "--data", "-f", "--form"],
 }
 
-# 🌟 python_execute AST 检查：禁止导入的模块（顶层包名）
+# 🌟 python_execute AST 检查：禁止导入的模块
 _FORBIDDEN_MODULES = {
     "subprocess", "ctypes", "importlib", "multiprocessing",
     "shutil", "socket", "http", "urllib", "requests",
@@ -45,22 +48,21 @@ _FORBIDDEN_MODULES = {
 }
 
 # 🌟 python_execute AST 检查：禁止调用的函数全名
+# 注意：os.walk 已移除（合理遍历工作区需要它，越界由运行时 open 包装拦）
 _FORBIDDEN_CALLS = {
     "eval", "exec", "__import__", "compile", "getattr", "setattr", "delattr",
     "globals", "locals", "vars", "input", "breakpoint",
     "os.system", "os.popen", "os.remove", "os.unlink", "os.rename",
-    "os.rmdir", "os.chdir", "os.walk", "os.fork", "os.kill",
+    "os.rmdir", "os.chdir", "os.fork", "os.kill",
     "shutil.rmtree", "shutil.move", "shutil.copy", "shutil.copytree",
     "sys.setrecursionlimit", "sys.exit",
     "pathlib.Path.unlink", "pathlib.Path.rmdir",
 }
 
-# 🌟 python_execute AST 检查：禁止访问的属性（方法名）
 _FORBIDDEN_ATTRS = {"unlink", "rmdir"}
 
 
 def _resolve_call_name(func) -> str:
-    """把 ast.Call.func 解析成点分全名，解析不了返回 ''。"""
     if isinstance(func, ast.Name):
         return func.id
     if isinstance(func, ast.Attribute):
@@ -70,17 +72,12 @@ def _resolve_call_name(func) -> str:
 
 
 def _check_python_ast(code: str) -> str | None:
-    """
-    用 AST 检查 python_execute 代码。
-    返回 None 放行；返回字符串为拦截原因。
-    """
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
         return f"代码语法错误: {e}"
 
     for node in ast.walk(tree):
-        # 1. import 检查
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
@@ -92,25 +89,20 @@ def _check_python_ast(code: str) -> str | None:
                 if top in _FORBIDDEN_MODULES:
                     return f"禁止导入模块: {node.module}"
 
-        # 2. __builtins__ 访问
         elif isinstance(node, ast.Name) and node.id == "__builtins__":
             return "禁止访问 __builtins__"
 
-        # 3. Call 检查
         elif isinstance(node, ast.Call):
             full_name = _resolve_call_name(node.func)
             if full_name in _FORBIDDEN_CALLS:
                 return f"禁止调用: {full_name}()"
 
             if full_name == "open":
-                # 放宽：允许动态路径（运行时由沙箱注入的 open 包装校验）
-                # 仅静态拦截明显越界的字符串字面量
                 if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                     p = node.args[0].value.replace("\\", "/")
                     if p.startswith("/") or (len(p) >= 2 and p[1] == ":") or ".." in p.split("/"):
                         return f"禁止 open() 访问工作区以外路径: {node.args[0].value}"
 
-        # 4. 危险属性访问（.unlink / .rmdir）
         elif isinstance(node, ast.Attribute) and node.attr in _FORBIDDEN_ATTRS:
             return f"禁止访问危险方法: .{node.attr}()"
 
@@ -118,7 +110,7 @@ def _check_python_ast(code: str) -> str | None:
 
 
 # ==========================================
-# 运行时 open 包装（注入到 python_execute 代码头部）
+# 运行时 open + sqlite3 包装（注入到 python_execute 代码头部）
 # ==========================================
 
 _OPEN_GUARD_MARKER = "# __AGENT_OPEN_GUARD__"
@@ -126,26 +118,42 @@ _OPEN_GUARD_MARKER = "# __AGENT_OPEN_GUARD__"
 
 def _build_open_guard(workspace_dir: str) -> str:
     """
-    生成注入到 python_execute 代码头部的 open 包装。
-    运行时校验路径：
-      - 必须在 workspace 内
-      - 禁止访问 .runtime 内部状态目录
+    注入 python_execute 代码头部：
+      1. 包装 builtins.open：路径必须在 workspace 内，禁 .runtime
+      2. 包装 sqlite3.connect：同样校验路径（防 C 层绕过 open guard）
     """
     return (
         f"{_OPEN_GUARD_MARKER}\n"
         "import builtins as _b, os as _os\n"
         "_real_open = _b.open\n"
         f"_WORKSPACE = _os.path.abspath({workspace_dir!r})\n"
-        "def _safe_open(file, *a, **k):\n"
+        "def _check_path(file):\n"
         "    if isinstance(file, int):\n"
-        "        return _real_open(file, *a, **k)\n"
-        "    p = _os.path.abspath(_os.path.join(_os.getcwd(), str(file)))\n"
+        "        return None\n"
+        "    s = str(file)\n"
+        "    if s == ':memory:' or s.startswith('file::memory:'):\n"
+        "        return None\n"
+        "    p = _os.path.abspath(_os.path.join(_os.getcwd(), s))\n"
         "    if not (p == _WORKSPACE or p.startswith(_WORKSPACE + _os.sep)):\n"
         "        raise PermissionError(f'禁止访问工作区以外路径: {file}')\n"
         "    if (_os.sep + '.runtime') in p:\n"
         "        raise PermissionError('禁止访问 .runtime 内部状态目录')\n"
+        "    return p\n"
+        "def _safe_open(file, *a, **k):\n"
+        "    if isinstance(file, int):\n"
+        "        return _real_open(file, *a, **k)\n"
+        "    p = _check_path(file)\n"
         "    return _real_open(p, *a, **k)\n"
         "_b.open = _safe_open\n"
+        "try:\n"
+        "    import sqlite3 as _sq\n"
+        "    _real_connect = _sq.connect\n"
+        "    def _safe_connect(database, *a, **k):\n"
+        "        _check_path(database)\n"
+        "        return _real_connect(database, *a, **k)\n"
+        "    _sq.connect = _safe_connect\n"
+        "except Exception:\n"
+        "    pass\n"
     )
 
 
@@ -157,13 +165,14 @@ class LocalSandbox(SandboxProtocol):
         self._policy_mtime = -1
         self._extra_commands: list[str] = []
         self._extra_domains: list[str] = []
+        self._extra_methods: list[str] = []
         self._workspace_dir = get("system.paths").workspace_dir
 
     def _load_policy(self):
-        """读 memory/sandbox_policy.json（mtime 缓存）。文件只能追加白名单，不能删默认项。"""
         if not os.path.exists(self._policy_path):
             self._extra_commands = []
             self._extra_domains = []
+            self._extra_methods = []
             self._policy_mtime = -1
             return
         try:
@@ -182,18 +191,30 @@ class LocalSandbox(SandboxProtocol):
                 for d in (data.get("extra_allowed_domains") or [])
                 if str(d).strip()
             ]
+            self._extra_methods = [
+                str(m).strip().upper()
+                for m in (data.get("extra_allowed_methods") or [])
+                if str(m).strip()
+            ]
             self._policy_mtime = mtime
-            log.info(f"  -> 🛡️ [沙箱] 已加载策略扩展: +{len(self._extra_commands)} 命令, +{len(self._extra_domains)} 域名")
+            log.info(
+                f"  -> 🛡️ [沙箱] 已加载策略扩展: +{len(self._extra_commands)} 命令, "
+                f"+{len(self._extra_domains)} 域名, +{len(self._extra_methods)} 方法"
+            )
         except Exception as e:
-            log.error(f"  -> ⚠️ [沙箱] 读取 sandbox_policy.json 失败，回退默认白名单: {e}")
+            log.error(f"  -> ⚠️ [沙箱] 读取 sandbox_policy.json 失败，回退默认: {e}")
             self._extra_commands = []
             self._extra_domains = []
+            self._extra_methods = []
 
     def _allowed_commands(self) -> list[str]:
         return ALLOWED_COMMANDS + self._extra_commands
 
     def _allowed_domains(self) -> list[str]:
         return ALLOWED_DOMAINS + self._extra_domains
+
+    def _allowed_methods(self) -> list[str]:
+        return DEFAULT_ALLOWED_METHODS + self._extra_methods
 
     def inject_credentials(self, domain: str, headers: dict) -> dict:
         if domain in self._api_credentials:
@@ -202,8 +223,6 @@ class LocalSandbox(SandboxProtocol):
         return headers
 
     def confine(self, tool_name: str, args: dict) -> str | None:
-        """返回 None 代表放行，返回字符串代表拦截原因。
-        注：python_execute 放行时会原地修改 args["code"]（注入 open 运行时包装）。"""
         self._load_policy()
 
         # ================= 1. run_shell 拦截 =================
@@ -248,7 +267,6 @@ class LocalSandbox(SandboxProtocol):
                         f"或直接向用户说明无法执行。"
                     )
 
-                # 子命令级黑名单：命令在白名单，但子操作危险
                 if base_cmd in SUBCOMMAND_DENY:
                     rest_tokens = [p.lower() for p in parts[1:]]
                     for deny in SUBCOMMAND_DENY[base_cmd]:
@@ -269,7 +287,6 @@ class LocalSandbox(SandboxProtocol):
                     f"请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
                 )
 
-            # 放行前注入运行时 open 包装（防动态路径逃逸 + 拦 .runtime）
             if _OPEN_GUARD_MARKER not in code:
                 args["code"] = _build_open_guard(self._workspace_dir) + "\n" + code
 
@@ -291,8 +308,13 @@ class LocalSandbox(SandboxProtocol):
                     f"可编辑 memory/sandbox_policy.json 的 extra_allowed_domains 追加；"
                     f"或直接向用户说明无法访问。"
                 )
-            if method in ("POST", "PUT", "PATCH", "DELETE"):
-                return f"沙箱默认只允许 GET 请求，{method} 属于写操作，拒绝执行。"
+            allowed_methods = self._allowed_methods()
+            if method not in allowed_methods:
+                return (
+                    f"HTTP 方法 {method} 未解锁。当前允许: {', '.join(allowed_methods)}。"
+                    f"可编辑 memory/sandbox_policy.json 的 extra_allowed_methods 追加（如 [\"POST\"]）；"
+                    f"或直接向用户说明需要授权。"
+                )
 
         # ================= 4. 文件操作拦截 =================
         elif tool_name in ["fs_read", "fs_write", "fs_append", "fs_list"]:
