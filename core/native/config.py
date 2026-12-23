@@ -55,16 +55,24 @@ PROMPTS = {
 
     "system_prompt_local": """你是一个简单的 AI 助手。你可以读写文件、查日期。完成任务后请直接输出回答。不要幻想不存在的工具。""",
 
-    "skill_prompt": """
+    "skill_prompt_header": """
 
 【系统技能库（渐进式披露）】：
-以下专项技能是**可调用的 SOP 流程**（不是你的身份）。当用户任务涉及某领域时：
-1. 匹配最合适的技能；
-2. 调用 `fs_read` 读 `memory/agent/skills/技能名/SKILL.md`；
-3. 按 SOP 执行。
-普通对话不要主动套用技能，也不要自称“XX 助手”。
+专项技能是**可调用的 SOP 流程**（不是你的身份）。
 
-可用技能列表：
+**内置种子技能**（下方列表，路径 `skills/<name>/SKILL.md`，用 `fs_read` 读）：
+""",
+
+    "skill_prompt_footer": """
+
+**运行时技能**（用户下载/创建/拉取的，在 `memory/agent/skills/` 下，不在上方列表）：
+- 任务涉及新领域时，先用 `fs_list memory/agent/skills` 或 `fs_read memory/agent/skills/index.md` 看有没有现成技能；
+- 有则 `fs_read` 对应 `SKILL.md` 按 SOP 执行；
+- 没有则自行规划，或调用 `skill_creator` 技能沉淀新技能。
+
+规则：
+1. 命中种子技能或运行时技能时，**必须先 `fs_read` 对应 `SKILL.md`**，按 SOP 执行，不要凭记忆瞎做；
+2. 普通对话不要主动套用技能，也不要自称「XX 助手」。
 """
 }
 

@@ -92,7 +92,7 @@ class AgentEngine:
             except Exception as e:
                 log.warning(f"  ⚠️ [引擎] 恢复历史失败: {e}")
 
-        return {"messages": msgs, "steps": 0}
+        return {"messages": msgs, "steps": 0, "recent_calls": []}
 
     async def chat(self, session_id: str, user_input: str) -> dict:
         config = self.get_config(session_id)

@@ -178,8 +178,10 @@ def call_api(url: str, method: str = "GET", headers_json: str = "{}", body_json:
     当你需要查询天气、搜索 GitHub 代码、获取公开数据，且没有专用工具时，调用此工具。
     默认只允许 GET/HEAD/OPTIONS；写操作（POST/PUT/PATCH/DELETE）需在 sandbox_policy.json 显式解锁。
 
-    注意：返回 404/405 通常表示端点不存在或不支持该方法，不要反复重试同一 URL+method 组合，
-    应换端点、换方法或直接向用户说明。
+    注意：
+    - 返回 404/405 通常表示端点不存在或不支持该方法，不要反复重试同一 URL+method 组合；
+    - 如果返回内容没有变化（比如加了 query 参数但返回相同数据），说明该端点不支持这些参数，
+      不要继续叠加参数重试；换思路或直接向用户说明。
 
     :param url: 完整的 API 地址，例如 'https://api.github.com/users/octocat'
     :param method: HTTP 方法，'GET', 'POST', 'PUT', 'DELETE' 之一。

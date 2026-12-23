@@ -35,7 +35,7 @@ def build_workspace():
 
 @service("skill.router")
 def build_skill_router():
-    return SkillRouter(get("system.workspace"))
+    return SkillRouter(get("system.paths"))
 
 
 @service("memory.store")

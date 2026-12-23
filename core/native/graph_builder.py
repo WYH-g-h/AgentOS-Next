@@ -1,6 +1,7 @@
 # core/native/graph_builder.py
 import time
 import asyncio
+import urllib.parse
 from typing import Annotated, TypedDict
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
@@ -18,6 +19,7 @@ class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
     steps: int
     finished: bool
+    recent_calls: list
 
 
 async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
@@ -41,6 +43,39 @@ async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
             )
             await asyncio.sleep(wait)
     raise last_exc
+
+def _structural_sig(tool_name: str, args: dict) -> str:
+    """
+    结构指纹：同工具 + 结构相似的调用归为同一个 sig。
+    - call_api: hostname + path（忽略 query 参数变体）
+    - fs_*: filepath/dir_path
+    - run_shell: 命令第一段
+    - python_execute: 只取前 200 字符（避免每次微调触发判重）
+    - 其他: 完整 args 的 md5
+    """
+    import hashlib, json as _json
+    try:
+        if tool_name == "call_api":
+            url = args.get("url", "") or ""
+            parsed = urllib.parse.urlparse(url)
+            host = (parsed.hostname or "").lower()
+            path = parsed.path or ""
+            # 归一化 path 末尾的 / 和常见分页
+            return f"call_api::{host}{path}"
+        if tool_name in ("fs_read", "fs_write", "fs_append", "fs_list"):
+            p = args.get("filepath") or args.get("dir_path") or ""
+            return f"{tool_name}::{p}"
+        if tool_name == "run_shell":
+            cmd = (args.get("command") or "").strip().split()
+            return f"run_shell::{cmd[0].lower() if cmd else ''}"
+        if tool_name == "python_execute":
+            code = (args.get("code") or "")[:200]
+            return f"python_execute::{hashlib.md5(code.encode('utf-8')).hexdigest()[:12]}"
+        # 其他工具用完整 args hash
+        sig_str = _json.dumps(args, ensure_ascii=False, sort_keys=True)
+        return f"{tool_name}::{hashlib.md5(sig_str.encode('utf-8')).hexdigest()[:12]}"
+    except Exception:
+        return f"{tool_name}::{str(args)[:80]}"
 
 
 def build_react_graph():
@@ -88,6 +123,10 @@ def build_react_graph():
         actual_tool_calls = last_msg.tool_calls[:max_tools]
         dropped_tool_calls = last_msg.tool_calls[max_tools:]
 
+        # 重复调用检测：最近连续相同 (tool_name, args_hash) 达到 3 次 → 拦截
+        prev_calls = list(state.get("recent_calls") or [])
+        REPEAT_THRESHOLD = 3
+
         async def _run_one(tool_call):
             tool_name = tool_call["name"]
             tool_id = tool_call["id"]
@@ -97,7 +136,23 @@ def build_react_graph():
                 return ToolMessage(
                     content="⚠️ 工具名为空，请重新选择要调用的工具。",
                     tool_call_id=tool_id
-                ), False
+                ), False, None
+
+            # 结构指纹（同工具+结构相似归为同一 sig）
+            sig = _structural_sig(tool_name, args)
+
+            # 检查：最近 REPEAT_THRESHOLD-1 个是否都是同一个 sig（加上本次共 REPEAT_THRESHOLD 次）
+            tail = prev_calls[-(REPEAT_THRESHOLD - 1):]
+            if len(tail) == REPEAT_THRESHOLD - 1 and all(x == sig for x in tail):
+                log.warning(f"  -> 🛑 [重复检测] {tool_name} 连续第 {REPEAT_THRESHOLD} 次相同调用，拦截")
+                return ToolMessage(
+                    content=(
+                        f"⚠️ [系统拦截] 检测到连续 {REPEAT_THRESHOLD} 次调用相同工具且参数相同"
+                        f"（{tool_name}）。这可能是重复重试。请换策略（换参数/换工具）"
+                        f"或直接向用户说明当前进展，不要继续重复调用。"
+                    ),
+                    tool_call_id=tool_id
+                ), False, sig
 
             intercept_result = await trigger_hook(
                 Events.BEFORE_TOOL, tool_name=tool_name, args=args, fail_closed=True
@@ -105,7 +160,8 @@ def build_react_graph():
 
             if intercept_result:
                 log.warning(f"  -> 🛡️ [钩子拦截] {tool_name}: {intercept_result}")
-                return ToolMessage(content=str(intercept_result), tool_call_id=tool_id), (tool_name == "finish_task")
+                return ToolMessage(content=str(intercept_result), tool_call_id=tool_id), (
+                            tool_name == "finish_task"), sig
 
             if tool_name in tool_map:
                 tool = tool_map[tool_name]
@@ -117,7 +173,8 @@ def build_react_graph():
                     if len(result_str) > output_limit:
                         result_str = result_str[:output_limit] + "\n\n...[工具输出过长，已强制截断]..."
 
-                    await trigger_hook(Events.AFTER_TOOL, tool_name=tool_name, args=args, result=result_str, collect=True)
+                    await trigger_hook(Events.AFTER_TOOL, tool_name=tool_name, args=args, result=result_str,
+                                       collect=True)
 
                     formatted_result = f"✅ 执行成功:\n{result_str}"
 
@@ -128,13 +185,15 @@ def build_react_graph():
 
                 duration = time.time() - t0
                 log.info(f"  -> ⏱️ {tool_name} 执行耗时 {duration:.2f}s")
-                return ToolMessage(content=formatted_result, tool_call_id=tool_id), (tool_name == "finish_task")
+                return ToolMessage(content=formatted_result, tool_call_id=tool_id), (tool_name == "finish_task"), sig
             else:
-                return ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id), (tool_name == "finish_task")
+                return ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id), (
+                            tool_name == "finish_task"), sig
 
         results = await asyncio.gather(*[_run_one(tc) for tc in actual_tool_calls])
-        outputs = [msg for msg, _ in results]
-        finished = any(f for _, f in results)
+        outputs = [msg for msg, _, _ in results]
+        finished = any(f for _, f, _ in results)
+        new_sigs = [s for _, _, s in results if s]
 
         if dropped_tool_calls:
             log.warning(f"  -> ⚠️ [系统] 拦截了 {len(dropped_tool_calls)} 个调用。")
@@ -144,7 +203,10 @@ def build_react_graph():
                     tool_call_id=tc["id"]
                 ))
 
-        return {"messages": outputs, "finished": finished}
+        # 更新 recent_calls：保留最近 6 个（够检测 + 不无限增长）
+        updated_calls = (prev_calls + new_sigs)[-6:]
+
+        return {"messages": outputs, "finished": finished, "recent_calls": updated_calls}
 
     def should_continue(state: AgentState):
         messages = state["messages"]
