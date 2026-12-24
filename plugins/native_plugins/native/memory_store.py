@@ -121,3 +121,6 @@ class MemoryStore(MemoryStoreProtocol):
 
         self.db.create_session(session_id)
         self.db.save_traces(session_id, items)
+
+    def load_traces(self, session_id: str) -> list:
+        return self.db.load_traces(session_id)
