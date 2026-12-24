@@ -43,3 +43,4 @@ write_body.py
 
 # 本地模型配置覆盖（运行时挂载或环境变量）
 config/models.json
+config/

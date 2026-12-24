@@ -1,4 +1,4 @@
-# plugins/native_plugins/native_hookes.py
+# plugins/native_plugins/native_hooks.py
 """
 原生核心钩子：
 - native_sandbox: before_tool 沙箱拦截 + call_api 凭证注入

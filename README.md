@@ -107,7 +107,7 @@ AgentOS-Next/
 │   │   │   ├── context_compressor.py   # 规则压缩器（按模型窗口/Profile 预算）
 │   │   │   └── profile_provider.py     # 多 Agent Profile 服务
 │   │   ├── native_plugins.py        # 服务注册
-│   │   ├── native_hookes.py         # 核心 before_tool（沙箱 + 凭证注入）
+│   │   ├── native_hooks.py         # 核心 before_tool（沙箱 + 凭证注入）
 │   │   └── context_hooks.py         # before_llm 上下文压缩钩子
 │   └── external_plugins/
 │       └── external_hooks.py        # blender_cwd_fix + external_tool_path_fix
