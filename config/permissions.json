@@ -1,4 +1,6 @@
 {
-  "path_mode": "workspace",
-  "extra_allowed_paths": []
+  "path_mode": "read_ext",
+  "extra_allowed_paths": [
+    {"path": "D:/temp/agent_ro", "mode": "read"}
+  ]
 }

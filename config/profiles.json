@@ -1,0 +1,40 @@
+{
+  "default": "coder-normal",
+  "profiles": {
+    "chat-strict": {
+      "description": "纯对话：只读工具，无 shell/写操作",
+      "model": null,
+      "allowed_tools": ["fs_read", "fs_list", "get_current_date", "finish_task"],
+      "blocked_tools": ["run_shell", "python_execute", "fs_write", "fs_append", "call_api"],
+      "path_mode": "workspace",
+      "system_prompt_extra": "当前处于 strict 模式：只能读取信息，不能修改文件或执行命令。",
+      "history_token_budget": 4000
+    },
+    "coder-normal": {
+      "description": "默认：全工具，workspace 内读写 + 白名单外部读",
+      "model": null,
+      "allowed_tools": null,
+      "blocked_tools": [],
+      "path_mode": null,
+      "system_prompt_extra": "",
+      "history_token_budget": null
+    },
+    "painter-creative": {
+      "description": "Blender/创意：只留 Blender 外部工具 + 输出区读写",
+      "model": null,
+      "allowed_tools": [
+        "execute_blender_code",
+        "get_objects_summary",
+        "get_blendfile_summary_datablocks",
+        "render_viewport_to_path",
+        "get_screenshot_of_area_as_image",
+        "fs_read", "fs_write", "fs_append", "fs_list",
+        "get_current_date", "finish_task"
+      ],
+      "blocked_tools": ["run_shell", "python_execute", "call_api"],
+      "path_mode": "workspace",
+      "system_prompt_extra": "当前处于创意模式：专注 3D 建模与渲染，优先用 Blender 工具。",
+      "history_token_budget": 8000
+    }
+  }
+}

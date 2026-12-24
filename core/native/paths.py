@@ -79,6 +79,7 @@ class PathService:
         self.tokenizer_file      = os.path.join(self.assets_dir, "cl100k_base.tiktoken")
         self.config_dir          = os.path.join(self.base_dir, "config")
         self.permissions_file    = os.path.join(self.config_dir, "permissions.json")
+        self.profiles_file       = os.path.join(self.config_dir, "profiles.json")
 
     def ensure_sys_path(self):
         if self.base_dir not in sys.path:

@@ -131,6 +131,15 @@ class ContextCompressor(ContextCompressorProtocol):
         window = self._resolve_context_window()
         self.soft_limit = int(window * 0.5)
         self.hard_limit = int(window * 0.75)
+        # ---- profile 的 history_token_budget 覆盖（非 null） ----
+        try:
+            prof = get("system.profile").current()
+            pb = prof.get("history_token_budget")
+            if pb:
+                self.soft_limit = int(pb)
+                self.hard_limit = int(int(pb) * 1.5)
+        except Exception:
+            pass
         if os.environ.get("AGENT_COMPRESS_SOFT_LIMIT", "").isdigit():
             self.soft_limit = int(os.environ["AGENT_COMPRESS_SOFT_LIMIT"])
         if os.environ.get("AGENT_COMPRESS_HARD_LIMIT", "").isdigit():
@@ -143,6 +152,19 @@ class ContextCompressor(ContextCompressorProtocol):
             f"soft={self.soft_limit}, hard={self.hard_limit}, "
             f"keep_recent_rounds={self.keep_recent_rounds}"
         )
+
+    def _current_limits(self) -> tuple[int, int]:
+        """动态算当前 soft/hard：profile 的 history_token_budget 优先（每次读，切 profile 立即生效）。"""
+        soft, hard = self.soft_limit, self.hard_limit
+        try:
+            pb = get("system.profile").current().get("history_token_budget")
+            if pb:
+                soft = int(pb)
+                hard = int(int(pb) * 1.5)
+        except Exception:
+            pass
+        hard = max(hard, 1500)
+        return soft, hard
 
     def _resolve_context_window(self) -> int:
         """按当前默认模型取 context_window；拿不到 fallback 65536。"""
@@ -225,13 +247,14 @@ class ContextCompressor(ContextCompressorProtocol):
         if not messages:
             return messages
 
+        soft, hard = self._current_limits()
+
         total = self._total(messages)
-        if total <= self.soft_limit:
+        if total <= soft:
             return messages
 
         compressible, protected = self._split_protected(messages)
 
-        # 全量感知压缩：可压缩区内所有低优先级工具输出都做摘要（不只压单个超长）
         result = []
         for msg in compressible:
             cat, prio = _classify(msg)
@@ -242,22 +265,22 @@ class ContextCompressor(ContextCompressorProtocol):
         new_messages = result + protected
 
         new_total = self._total(new_messages)
-        if new_total <= self.hard_limit:
+        if new_total <= hard:
             log.info(f"  -> 🗜️ [压缩] {total} → {new_total} tokens（规则层）")
             return new_messages
 
-        # 仍超 hard_limit：按原子块从低优先级丢
-        log.warning(f"  -> ⚠️ [压缩] 规则压后仍 {new_total} > hard_limit {self.hard_limit}，按原子块激进丢弃")
-        return self._aggressive_trim_by_blocks(new_messages, total)
+        log.warning(f"  -> ⚠️ [压缩] 规则压后仍 {new_total} > hard_limit {hard}，按原子块激进丢弃")
+        return self._aggressive_trim_by_blocks(new_messages, total, soft, hard)
 
-    def _aggressive_trim_by_blocks(self, messages: list, orig_total: int) -> list:
+    def _aggressive_trim_by_blocks(self, messages: list, orig_total: int, soft: int = None, hard: int = None) -> list:
+        if soft is None or hard is None:
+            soft, hard = self._current_limits()
         compressible, protected = self._split_protected(messages)
         blocks = _group_atomic_blocks(compressible)
         meta = [(i, _block_priority(b), _block_tokens(b, self.tokenizer)) for i, b in enumerate(blocks)]
         meta.sort(key=lambda x: (x[1], -x[2]))
 
-        # 目标：降到 soft_limit * TARGET_RATIO 以下（一次压够，避免下轮又触发）
-        target = int(self.soft_limit * TARGET_RATIO)
+        target = int(soft * TARGET_RATIO)
         dropped = set()
         cur_total = self._total(messages)
 

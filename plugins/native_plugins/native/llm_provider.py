@@ -16,6 +16,12 @@ class LLMProvider:
             return name
         if DEFAULT_MODEL:
             return DEFAULT_MODEL  # 环境变量优先
+        try:
+            prof = get("system.profile").current()
+            if prof.get("model"):
+                return prof["model"]
+        except Exception:
+            pass
         return next(iter(MODELS.keys()), "deepseek-chat")
 
     def get(self, name: str | None = None):

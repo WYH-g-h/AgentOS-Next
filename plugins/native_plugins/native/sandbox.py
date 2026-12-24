@@ -247,24 +247,34 @@ class LocalSandbox(SandboxProtocol):
     def _normalize(self, p: str) -> str:
         return os.path.abspath(p).replace("\\", "/").rstrip("/")
 
+    def _effective_path_mode(self) -> str:
+        try:
+            prof = get("system.profile").current()
+            pm = prof.get("path_mode")
+            if pm:
+                return pm
+        except Exception:
+            pass
+        return self._path_mode
+
     def check_path(self, path: str, mode: str = "read") -> str | None:
         self._load_permissions()
         ws = self._normalize(self._workspace_dir)
         norm = self._normalize(path)
 
-        # workspace 内
         if norm == ws or norm.startswith(ws + "/"):
             if "/.runtime" in norm or norm.endswith("/.runtime"):
                 return "禁止访问系统运行时目录（.runtime）。"
             return None
 
-        # workspace 外
-        if self._path_mode == "workspace":
+        path_mode = self._effective_path_mode()
+
+        if path_mode == "workspace":
             return (
                 f"路径在工作区外（{path}），当前 path_mode=workspace。"
                 f"可编辑 config/permissions.json 设置 path_mode / extra_allowed_paths。"
             )
-        if self._path_mode == "read_ext" and mode == "write":
+        if path_mode == "read_ext" and mode == "write":
             return f"当前 path_mode=read_ext，禁止写工作区外路径（{path}）。如需写请设 path_mode=full。"
 
         for entry in self._extra_paths:

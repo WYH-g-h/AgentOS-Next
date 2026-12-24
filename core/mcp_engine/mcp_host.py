@@ -1,6 +1,7 @@
 # core/mcp_engine/mcp_host.py
 from core.logger import log
 from core.native.config import IS_CLOUD
+from core.registry import get
 
 from core.mcp_engine.local_tool_adapter import get_custom_tools
 from core.mcp_engine.external_tool_loader import (
@@ -17,9 +18,22 @@ __all__ = [
     "ToolProvider",
 ]
 
+def _apply_profile_tool_filter(tools: list) -> list:
+    try:
+        prof = get("system.profile").current()
+    except Exception:
+        return tools
+    allowed = prof.get("allowed_tools")
+    blocked = prof.get("blocked_tools") or []
+    if allowed is not None:
+        allowed_set = set(allowed)
+        tools = [t for t in tools if t.name in allowed_set]
+    if blocked:
+        blocked_set = set(blocked)
+        tools = [t for t in tools if t.name not in blocked_set]
+    return tools
 
 def get_all_active_tools(user_query: str = ""):
-    """合并本地 + 外部工具（同步版，外部工具用当前缓存）。"""
     custom_tools = get_custom_tools()
     standard_tools = get_cached_external_tools()
     blocked_names = ["write_file", "edit_file", "read_file"]
@@ -35,15 +49,12 @@ def get_all_active_tools(user_query: str = ""):
         blocked_for_local = ["run_shell", "python_execute", "call_api"]
         filtered_custom = [t for t in custom_tools if t.name not in blocked_for_local]
         filtered_standard = [t for t in valid_standard_tools if t.name not in blocked_for_local]
-        return filtered_custom + filtered_standard
+        return _apply_profile_tool_filter(filtered_custom + filtered_standard)
 
-    return active_tools
+    return _apply_profile_tool_filter(active_tools)
+
 
 def get_all_active_tools_cached(user_query: str = ""):
-    """
-    同步版：只用当前缓存（不触发外部插件重连）。
-    供 tools_node 用——工具执行阶段不该阻塞在 30s 的 MCP 重连上。
-    """
     custom_tools = get_custom_tools()
     standard_tools = get_cached_external_tools()
     blocked_names = ["write_file", "edit_file", "read_file"]
@@ -55,9 +66,9 @@ def get_all_active_tools_cached(user_query: str = ""):
         blocked_for_local = ["run_shell", "python_execute", "call_api"]
         filtered_custom = [t for t in custom_tools if t.name not in blocked_for_local]
         filtered_standard = [t for t in valid_standard_tools if t.name not in blocked_for_local]
-        return filtered_custom + filtered_standard
+        return _apply_profile_tool_filter(filtered_custom + filtered_standard)
 
-    return active_tools
+    return _apply_profile_tool_filter(active_tools)
 
 
 class ToolProvider:

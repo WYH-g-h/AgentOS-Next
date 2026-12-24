@@ -11,13 +11,9 @@ class PromptProvider(PromptProviderProtocol):
         self.index_max_chars = NATIVE_CONF["index_max_chars"]
 
     def build_system_prompt(self) -> tuple[str, str]:
-        """
-        组装最终的系统提示词。
-        返回: (完整的提示词字符串, 用于缓存的哈希 Key)
-        """
         sys_prompt = self.base_prompt
 
-        # 1. 拼装记忆索引
+        # 1. 记忆索引
         if self.inject_memory_index:
             workspace = get("system.workspace")
             index_content = workspace.read_index()
@@ -26,14 +22,24 @@ class PromptProvider(PromptProviderProtocol):
                     index_content = index_content[:self.index_max_chars] + "\n\n...[总目录过长，已截断]..."
                 sys_prompt += f"\n\n【当前记忆库全局总目录】\n{index_content}\n（注意：以上只是目录，若要查看详细内容，请调用 `fs_read` 读取具体文件）"
 
-        # 2. 拼装技能元数据
+        # 2. 技能元数据
         skill_router = get("skill.router")
         skills_prompt = skill_router.get_metadata_prompt()
         if skills_prompt:
             sys_prompt += skills_prompt
 
-        # 3. 生成缓存 Hash
-        skills_hash = hashlib.md5((skills_prompt or "").encode("utf-8")).hexdigest()
-        cache_key = (sys_prompt, skills_hash)
+        # 3. Profile 附加提示
+        profile_id = ""
+        try:
+            prof = get("system.profile").current()
+            profile_id = prof.get("id") or ""
+            extra = (prof.get("system_prompt_extra") or "").strip()
+            if extra:
+                sys_prompt += f"\n\n【当前模式】\n{extra}\n"
+        except Exception:
+            pass
 
+        # 4. 缓存 Key（含 profile id，切换 profile 后缓存失效）
+        skills_hash = hashlib.md5((skills_prompt or "").encode("utf-8")).hexdigest()
+        cache_key = (sys_prompt, skills_hash, profile_id)
         return sys_prompt, cache_key

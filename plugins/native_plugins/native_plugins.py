@@ -21,6 +21,7 @@ from plugins.native_plugins.native.prompt_provider import PromptProvider
 from plugins.native_plugins.native.tokenizer import Tokenizer
 from plugins.native_plugins.native.llm_provider import LLMProvider
 from plugins.native_plugins.native.context_compressor import ContextCompressor
+from plugins.native_plugins.native.profile_provider import ProfileProvider
 
 
 @service("system.paths")
@@ -97,3 +98,7 @@ def build_tokenizer():
 @service("context.compressor")
 def build_context_compressor():
     return ContextCompressor()
+
+@service("system.profile")
+def build_profile_provider():
+    return ProfileProvider()
