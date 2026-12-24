@@ -19,7 +19,9 @@ WORKSPACE_DIR = _paths.workspace_dir
 
 
 def _safe_join(base: str, target: str) -> str:
-    """防路径穿越"""
+    """主进程（sandbox.confine）已做权限校验；这里绝对路径直接信任返回。"""
+    if os.path.isabs(target):
+        return os.path.abspath(target)
     target = target.lstrip('/\\')
     full_path = os.path.abspath(os.path.join(base, target))
     try:
@@ -31,7 +33,9 @@ def _safe_join(base: str, target: str) -> str:
 
 
 def _clean_path(filepath: str) -> str:
-    """清洗前缀"""
+    """清洗前缀；绝对路径直接返回（不走 skills/ 映射，主进程已校验）。"""
+    if os.path.isabs(filepath):
+        return filepath
     path = filepath.strip()
     if path.startswith("workspace/"):
         path = path.replace("workspace/", "", 1)
@@ -41,7 +45,6 @@ def _clean_path(filepath: str) -> str:
         path = path.replace("skills/", "memory/agent/skills/").replace("skills\\", "memory/agent/skills\\")
     path = path.lstrip('/\\')
     return path
-
 
 # ==========================================
 # 1. 文件系统提效封装

@@ -5,9 +5,9 @@ import os
 import ast
 import urllib.parse
 from core.definitions.sandbox import SandboxProtocol
+from core.definitions.paths import PathServiceProtocol
 from core.registry import get
 from core.logger import log
-from core.definitions.paths import PathServiceProtocol
 
 # 🌟 核心黑名单
 DANGEROUS_PATTERNS = [
@@ -17,7 +17,7 @@ DANGEROUS_PATTERNS = [
     r"drop\s+database", r"truncate\s+table"
 ]
 
-# 🌟 默认白名单（不可被 sandbox_policy.json 移除，只能追加）
+# 🌟 默认白名单
 ALLOWED_COMMANDS = [
     "dir", "ls", "start", "echo", "type", "cat", "mkdir", "copy", "move",
     "git", "npm", "node", "npx", "curl", "tar", "unzip", "findstr",
@@ -29,10 +29,8 @@ ALLOWED_DOMAINS = [
     "restapi.amap.com", "api.tencentcloudapi.com",
 ]
 
-# 🌟 默认允许的 HTTP 方法（可被 extra_allowed_methods 追加）
 DEFAULT_ALLOWED_METHODS = ["GET", "HEAD", "OPTIONS"]
 
-# 🌟 子命令级黑名单
 SUBCOMMAND_DENY = {
     "git": ["push", "reset", "clean", "rebase", "filter-branch", "checkout"],
     "npm": ["publish", "unpublish"],
@@ -41,15 +39,12 @@ SUBCOMMAND_DENY = {
     "curl": ["-x", "--request", "-d", "--data", "-f", "--form"],
 }
 
-# 🌟 python_execute AST 检查：禁止导入的模块
 _FORBIDDEN_MODULES = {
     "subprocess", "ctypes", "importlib", "multiprocessing",
     "shutil", "socket", "http", "urllib", "requests",
     "ftplib", "telnetlib", "smtplib", "pickle", "marshal",
 }
 
-# 🌟 python_execute AST 检查：禁止调用的函数全名
-# 注意：os.walk 已移除（合理遍历工作区需要它，越界由运行时 open 包装拦）
 _FORBIDDEN_CALLS = {
     "eval", "exec", "__import__", "compile", "getattr", "setattr", "delattr",
     "globals", "locals", "vars", "input", "breakpoint",
@@ -97,7 +92,6 @@ def _check_python_ast(code: str) -> str | None:
             full_name = _resolve_call_name(node.func)
             if full_name in _FORBIDDEN_CALLS:
                 return f"禁止调用: {full_name}()"
-
             if full_name == "open":
                 if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                     p = node.args[0].value.replace("\\", "/")
@@ -110,47 +104,60 @@ def _check_python_ast(code: str) -> str | None:
     return None
 
 
-# ==========================================
-# 运行时 open + sqlite3 包装（注入到 python_execute 代码头部）
-# ==========================================
-
 _OPEN_GUARD_MARKER = "# __AGENT_OPEN_GUARD__"
 
 
-def _build_open_guard(workspace_dir: str) -> str:
-    """
-    注入 python_execute 代码头部：
-      1. 包装 builtins.open：路径必须在 workspace 内，禁 .runtime
-      2. 包装 sqlite3.connect：同样校验路径（防 C 层绕过 open guard）
-    """
+def _build_open_guard(workspace_dir: str, extra_paths: list, path_mode: str) -> str:
+    allowed = []
+    if path_mode in ("read_ext", "full"):
+        for e in (extra_paths or []):
+            p = os.path.abspath(e.get("path", "")).replace("\\", "/").rstrip("/")
+            if p:
+                allowed.append([p, (e.get("mode") or "read").lower()])
+    allowed_json = json.dumps(allowed, ensure_ascii=False)
     return (
         f"{_OPEN_GUARD_MARKER}\n"
         "import builtins as _b, os as _os\n"
         "_real_open = _b.open\n"
         f"_WORKSPACE = _os.path.abspath({workspace_dir!r})\n"
-        "def _check_path(file):\n"
+        f"_ALLOWED_EXTRA = {allowed_json}\n"
+        f"_PATH_MODE = {path_mode!r}\n"
+        "def _norm(p):\n"
+        "    return _os.path.abspath(p).replace('\\\\','/').rstrip('/')\n"
+        "def _check_path(file, mode='read'):\n"
         "    if isinstance(file, int):\n"
         "        return None\n"
         "    s = str(file)\n"
         "    if s == ':memory:' or s.startswith('file::memory:'):\n"
         "        return None\n"
-        "    p = _os.path.abspath(_os.path.join(_os.getcwd(), s))\n"
-        "    if not (p == _WORKSPACE or p.startswith(_WORKSPACE + _os.sep)):\n"
+        "    p = _norm(_os.path.join(_os.getcwd(), s))\n"
+        "    ws = _norm(_WORKSPACE)\n"
+        "    if p == ws or p.startswith(ws + '/'):\n"
+        "        if '/.runtime' in p:\n"
+        "            raise PermissionError('禁止访问 .runtime 内部状态目录')\n"
+        "        return None\n"
+        "    if _PATH_MODE == 'workspace':\n"
         "        raise PermissionError(f'禁止访问工作区以外路径: {file}')\n"
-        "    if (_os.sep + '.runtime') in p:\n"
-        "        raise PermissionError('禁止访问 .runtime 内部状态目录')\n"
-        "    return p\n"
-        "def _safe_open(file, *a, **k):\n"
+        "    if _PATH_MODE == 'read_ext' and mode == 'write':\n"
+        "        raise PermissionError(f'read_ext 模式禁止写外部路径: {file}')\n"
+        "    for base, emode in _ALLOWED_EXTRA:\n"
+        "        if p == base or p.startswith(base + '/'):\n"
+        "            if emode == 'read' and mode == 'write':\n"
+        "                raise PermissionError(f'路径仅只读: {file}')\n"
+        "            return None\n"
+        "    raise PermissionError(f'禁止访问工作区以外路径（不在白名单）: {file}')\n"
+        "def _safe_open(file, mode='r', *a, **k):\n"
         "    if isinstance(file, int):\n"
-        "        return _real_open(file, *a, **k)\n"
-        "    p = _check_path(file)\n"
-        "    return _real_open(p, *a, **k)\n"
+        "        return _real_open(file, mode, *a, **k)\n"
+        "    m = 'write' if any(c in str(mode) for c in 'wax+') else 'read'\n"
+        "    _check_path(file, m)\n"
+        "    return _real_open(file, mode, *a, **k)\n"
         "_b.open = _safe_open\n"
         "try:\n"
         "    import sqlite3 as _sq\n"
         "    _real_connect = _sq.connect\n"
         "    def _safe_connect(database, *a, **k):\n"
-        "        _check_path(database)\n"
+        "        _check_path(database, 'write')\n"
         "        return _real_connect(database, *a, **k)\n"
         "    _sq.connect = _safe_connect\n"
         "except Exception:\n"
@@ -162,12 +169,17 @@ class LocalSandbox(SandboxProtocol):
     def __init__(self):
         self.env_provider = get("system.env")
         self._api_credentials = self.env_provider.scan_credentials()
-        self._policy_path = get("system.paths").sandbox_policy_file
+        paths = get("system.paths", expect=PathServiceProtocol)
+        self._policy_path = paths.sandbox_policy_file
+        self._permissions_path = paths.permissions_file
+        self._workspace_dir = paths.workspace_dir
         self._policy_mtime = -1
+        self._permissions_mtime = -1
         self._extra_commands: list[str] = []
         self._extra_domains: list[str] = []
         self._extra_methods: list[str] = []
-        self._workspace_dir = get("system.paths", expect=PathServiceProtocol).workspace_dir
+        self._path_mode = "workspace"
+        self._extra_paths: list[dict] = []
 
     def _load_policy(self):
         if not os.path.exists(self._policy_path):
@@ -181,22 +193,10 @@ class LocalSandbox(SandboxProtocol):
             if mtime == self._policy_mtime:
                 return
             with open(self._policy_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            self._extra_commands = [
-                str(c).strip().lower()
-                for c in (data.get("extra_allowed_commands") or [])
-                if str(c).strip()
-            ]
-            self._extra_domains = [
-                str(d).strip().lower()
-                for d in (data.get("extra_allowed_domains") or [])
-                if str(d).strip()
-            ]
-            self._extra_methods = [
-                str(m).strip().upper()
-                for m in (data.get("extra_allowed_methods") or [])
-                if str(m).strip()
-            ]
+                data = json.load(f) or {}
+            self._extra_commands = [str(c).strip().lower() for c in (data.get("extra_allowed_commands") or []) if str(c).strip()]
+            self._extra_domains = [str(d).strip().lower() for d in (data.get("extra_allowed_domains") or []) if str(d).strip()]
+            self._extra_methods = [str(m).strip().upper() for m in (data.get("extra_allowed_methods") or []) if str(m).strip()]
             self._policy_mtime = mtime
             log.info(
                 f"  -> 🛡️ [沙箱] 已加载策略扩展: +{len(self._extra_commands)} 命令, "
@@ -207,6 +207,27 @@ class LocalSandbox(SandboxProtocol):
             self._extra_commands = []
             self._extra_domains = []
             self._extra_methods = []
+
+    def _load_permissions(self):
+        if not os.path.exists(self._permissions_path):
+            self._path_mode = "workspace"
+            self._extra_paths = []
+            self._permissions_mtime = -1
+            return
+        try:
+            mtime = os.path.getmtime(self._permissions_path)
+            if mtime == self._permissions_mtime:
+                return
+            with open(self._permissions_path, "r", encoding="utf-8") as f:
+                data = json.load(f) or {}
+            self._path_mode = data.get("path_mode", "workspace")
+            self._extra_paths = data.get("extra_allowed_paths") or []
+            self._permissions_mtime = mtime
+            log.info(f"  -> 🛡️ [权限] path_mode={self._path_mode}, 额外路径 {len(self._extra_paths)} 条")
+        except Exception as e:
+            log.error(f"  -> ⚠️ [权限] 读取 permissions.json 失败，回退 workspace: {e}")
+            self._path_mode = "workspace"
+            self._extra_paths = []
 
     def _allowed_commands(self) -> list[str]:
         return ALLOWED_COMMANDS + self._extra_commands
@@ -223,21 +244,120 @@ class LocalSandbox(SandboxProtocol):
             log.info(f"  -> 🔐 [安全沙箱] 已为 {domain} 自动注入 API 密钥")
         return headers
 
+    def _normalize(self, p: str) -> str:
+        return os.path.abspath(p).replace("\\", "/").rstrip("/")
+
+    def check_path(self, path: str, mode: str = "read") -> str | None:
+        self._load_permissions()
+        ws = self._normalize(self._workspace_dir)
+        norm = self._normalize(path)
+
+        # workspace 内
+        if norm == ws or norm.startswith(ws + "/"):
+            if "/.runtime" in norm or norm.endswith("/.runtime"):
+                return "禁止访问系统运行时目录（.runtime）。"
+            return None
+
+        # workspace 外
+        if self._path_mode == "workspace":
+            return (
+                f"路径在工作区外（{path}），当前 path_mode=workspace。"
+                f"可编辑 config/permissions.json 设置 path_mode / extra_allowed_paths。"
+            )
+        if self._path_mode == "read_ext" and mode == "write":
+            return f"当前 path_mode=read_ext，禁止写工作区外路径（{path}）。如需写请设 path_mode=full。"
+
+        for entry in self._extra_paths:
+            base = self._normalize(entry.get("path", ""))
+            if not base:
+                continue
+            if norm == base or norm.startswith(base + "/"):
+                entry_mode = (entry.get("mode") or "read").lower()
+                if entry_mode == "read" and mode == "write":
+                    return f"路径 {path} 仅授予只读权限，写操作被拒。"
+                return None
+
+        return f"路径在工作区外且不在 extra_allowed_paths 白名单（{path}）。可编辑 config/permissions.json 追加。"
+
     def confine(self, tool_name: str, args: dict) -> str | None:
         self._load_policy()
 
-        # ================= 1. run_shell 拦截 =================
+        # ================= 1. run_shell =================
         if tool_name == "run_shell":
             command = (args.get("command") or "").strip()
             if re.search(r">>?\s*(?:\.\./|\.\.\\|/|[A-Za-z]:)", command):
                 return "禁止重定向输出到工作区以外（含 .. 或绝对路径），只允许写到当前工作区。"
-
             if not command:
                 return "命令为空。"
 
             for pattern in DANGEROUS_PATTERNS:
                 if re.search(pattern, command, re.IGNORECASE):
                     return f"包含高危操作（匹配到危险模式: {pattern}），拒绝执行。"
+
+            # ---- 新增：命令里的路径 token 走 check_path ----
+            import shlex as _shlex
+            try:
+                tokens = _shlex.split(command)
+            except Exception:
+                tokens = command.split()
+
+            def _is_url(t: str) -> bool:
+                return t.startswith(("http://", "https://", "ftp://"))
+
+            def _looks_like_path(tok: str) -> bool:
+                t = tok.strip('"\'')
+                if not t or t.startswith("-") or _is_url(t):
+                    return False
+                if os.path.isabs(t) or (len(t) >= 2 and t[1] == ":"):
+                    return True
+                if ".." in t.replace("\\", "/").split("/"):
+                    return True
+                return False
+
+            first = tokens[0].lower().replace("\\", "/").split("/")[-1] if tokens else ""
+            read_cmds = {"dir", "ls", "type", "cat", "findstr"}
+            write_cmds = {"mkdir", "echo"}
+            two_path_cmds = {"copy", "move"}  # 第 1 个路径 read，其余 write
+
+            # 收集「重定向目标」路径（> / >> 后的 token）
+            redirect_targets = set()
+            for i, tok in enumerate(tokens):
+                if tok in (">", ">>") and i + 1 < len(tokens):
+                    redirect_targets.add(i + 1)
+
+            path_arg_index = 0
+            for i, tok in enumerate(tokens):
+                if i == 0:
+                    continue  # 命令名本身
+                if not _looks_like_path(tok):
+                    continue
+                t = tok.strip('"\'')
+                abs_p = t if os.path.isabs(t) or (len(t) >= 2 and t[1] == ":") else os.path.join(self._workspace_dir, t)
+
+                # 判 read / write
+                if i in redirect_targets:
+                    mode = "write"
+                elif first in read_cmds:
+                    mode = "read"
+                elif first in write_cmds:
+                    mode = "write"
+                elif first in two_path_cmds:
+                    # 第 1 个非选项路径 read，第 2 个 write
+                    mode = "read" if path_arg_index == 0 else "write"
+                    path_arg_index += 1
+                elif first == "curl":
+                    # curl -o <path> → write；其余路径（少见）按 read
+                    mode = "read"
+                    if "-o" in tokens:
+                        idx_o = tokens.index("-o")
+                        if idx_o + 1 == i:
+                            mode = "write"
+                else:
+                    mode = "read"
+
+                reason = self.check_path(abs_p, mode=mode)
+                if reason:
+                    return f"命令中的路径被权限策略拒绝（{t}）：{reason}"
 
             sub_commands = re.split(r"&&|\|\||[;|]", command)
             allowed_cmds = self._allowed_commands()
@@ -246,11 +366,9 @@ class LocalSandbox(SandboxProtocol):
                 sub_cmd = sub_cmd.strip()
                 if not sub_cmd:
                     continue
-
                 parts = sub_cmd.split()
                 base_cmd = parts[0].lower()
                 base_cmd = base_cmd.replace("\\", "/").split("/")[-1]
-
                 if base_cmd in [">", "<", "2>", ">nul"]:
                     continue
 
@@ -278,7 +396,7 @@ class LocalSandbox(SandboxProtocol):
                             if deny in rest_tokens:
                                 return f"子命令（{base_cmd} {deny}）属于高风险操作，拒绝执行。"
 
-        # ================= 2. python_execute 拦截 =================
+        # ================= 2. python_execute =================
         elif tool_name == "python_execute":
             code = args.get("code", "")
             reason = _check_python_ast(code)
@@ -287,11 +405,10 @@ class LocalSandbox(SandboxProtocol):
                     f"检测到高危代码（{reason}），拒绝执行。"
                     f"请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
                 )
-
             if _OPEN_GUARD_MARKER not in code:
-                args["code"] = _build_open_guard(self._workspace_dir) + "\n" + code
+                args["code"] = _build_open_guard(self._workspace_dir, self._extra_paths, self._path_mode) + "\n" + code
 
-        # ================= 3. call_api 拦截 =================
+        # ================= 3. call_api =================
         elif tool_name == "call_api":
             url = args.get("url", "")
             parsed = urllib.parse.urlparse(url)
@@ -317,13 +434,26 @@ class LocalSandbox(SandboxProtocol):
                     f"或直接向用户说明需要授权。"
                 )
 
-        # ================= 4. 文件操作拦截 =================
+        # ================= 4. fs_* 路径权限 =================
         elif tool_name in ["fs_read", "fs_write", "fs_append", "fs_list"]:
             filepath = args.get("filepath") or args.get("dir_path") or ""
             if ".." in filepath.replace("\\", "/").split("/"):
                 return "禁止路径穿越（禁止使用 ../）。"
-            norm = filepath.replace("\\", "/").strip("/")
-            if norm == ".runtime" or norm.startswith(".runtime/"):
-                return "禁止访问系统运行时目录（.runtime）。"
+
+            if os.path.isabs(filepath):
+                abs_path = filepath
+            else:
+                abs_path = os.path.join(self._workspace_dir, filepath)
+
+            mode = "write" if tool_name in ("fs_write", "fs_append") else "read"
+            reason = self.check_path(abs_path, mode=mode)
+            if reason:
+                return reason
+
+            # 通过：改写为绝对路径传给子进程（子进程信任已校验）
+            if tool_name == "fs_list":
+                args["dir_path"] = abs_path
+            else:
+                args["filepath"] = abs_path
 
         return None

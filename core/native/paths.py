@@ -77,6 +77,8 @@ class PathService:
         self.mcp_engine_dir      = os.path.join(self.core_dir, "mcp_engine")
         self.mcp_server_script   = os.path.join(self.mcp_engine_dir, "mcp_server.py")
         self.tokenizer_file      = os.path.join(self.assets_dir, "cl100k_base.tiktoken")
+        self.config_dir          = os.path.join(self.base_dir, "config")
+        self.permissions_file    = os.path.join(self.config_dir, "permissions.json")
 
     def ensure_sys_path(self):
         if self.base_dir not in sys.path:
