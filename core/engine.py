@@ -2,6 +2,7 @@
 from langchain_core.messages import HumanMessage, AIMessage
 import time
 from core.registry import get
+from core.definitions import keys
 from core.native.config import NATIVE_CONF
 from core.logger import log
 from core import events as ev
@@ -32,7 +33,6 @@ def _parse_event(event: dict) -> list[dict]:
                         "ai_content": "",
                         "finish_summary": tc["args"].get("summary", "") if tc["name"] == "finish_task" else "",
                     })
-            # 独立 if：同轮 tool_calls + content 都不丢
             if msg.content:
                 item = {"type": "text", "time": timestamp, "desc": "💬 模型直接回答"}
                 out.append({
@@ -59,9 +59,7 @@ def _parse_event(event: dict) -> list[dict]:
 
 
 class AgentEngine:
-    def __init__(self):
-        self.graph = get("graph.builder")
-        self.memory_store = get("memory.store")
+    """无实例状态：不持有 graph/memory_store，每次现 get + 降级。"""
 
     def get_config(self, session_id: str):
         return {
@@ -69,23 +67,32 @@ class AgentEngine:
             "recursion_limit": NATIVE_CONF["recursion_limit"],
         }
 
-    def _build_inputs(self, session_id: str, user_input: str) -> dict:
-        """
-        构造图 inputs。
-        若 checkpointer（MemorySaver 内存态）里该 session 无状态（比如进程重启后），
-        用 RuntimeDB 的旧 history 兜底注入，保证续聊时模型能看到旧上下文。
-        """
-        msgs = [HumanMessage(content=user_input)]
+    def _get_graph(self):
+        return get(keys.GRAPH_BUILDER)
+
+    def _get_memory_store(self):
         try:
-            probe_config = self.get_config(session_id)
-            cur = self.graph.get_state(probe_config)
+            return get(keys.MEMORY_STORE)
+        except Exception:
+            return None
+
+    def _build_inputs(self, session_id: str, user_input: str) -> dict:
+        msgs = [HumanMessage(content=user_input)]
+        memory_store = self._get_memory_store()
+        if memory_store is None:
+            return {"messages": msgs, "steps": 0, "recent_calls": []}
+
+        has_state = False
+        try:
+            graph = self._get_graph()
+            cur = graph.get_state(self.get_config(session_id))
             has_state = bool(cur and cur.values.get("messages"))
         except Exception:
             has_state = False
 
         if not has_state:
             try:
-                old_msgs = self.memory_store.load_session_history(session_id)
+                old_msgs = memory_store.load_session_history(session_id)
                 if old_msgs:
                     msgs = old_msgs + msgs
                     log.info(f"  -> ♻️ [引擎] 从 RuntimeDB 恢复历史 {len(old_msgs)} 条注入 inputs")
@@ -102,6 +109,7 @@ class AgentEngine:
         return result
 
     async def stream_trace(self, session_id: str, user_input: str):
+        graph = self._get_graph()
         config = self.get_config(session_id)
         inputs = self._build_inputs(session_id, user_input)
 
@@ -113,7 +121,7 @@ class AgentEngine:
         error_text = None
 
         try:
-            async for event in self.graph.astream(inputs, stream_mode="updates", config=config):
+            async for event in graph.astream(inputs, stream_mode="updates", config=config):
                 for entry in _parse_event(event):
                     traces.append(entry["item"])
                     if entry["ai_content"]:
@@ -136,43 +144,36 @@ class AgentEngine:
             if not saved:
                 all_messages = []
                 try:
-                    current_state = self.graph.get_state(config)
+                    current_state = graph.get_state(config)
                     all_messages = current_state.values.get("messages", []) or []
                 except Exception as ge:
                     log.warning(f"⚠️ [引擎] finally 取状态失败: {ge}")
 
                 if status == "done":
-                    final_response = last_ai_content or last_finish_summary
-                    if not final_response:
-                        final_response = "（模型未返回文本内容）"
+                    final_response = last_ai_content or last_finish_summary or "（模型未返回文本内容）"
                 elif status == "error":
                     final_response = error_text or ""
                 else:
                     final_response = last_ai_content or last_finish_summary or ""
 
-                result = {
-                    "status": status,
-                    "response": final_response,
-                    "all_messages": all_messages,
-                }
+                result = {"status": status, "response": final_response, "all_messages": all_messages}
                 self._save(session_id, result)
                 saved = True
 
         if status == "done":
-            current_state = self.graph.get_state(config)
-            final_response = last_ai_content or last_finish_summary
-            if not final_response:
-                final_response = "（模型未返回文本内容）"
+            current_state = graph.get_state(config)
+            final_response = last_ai_content or last_finish_summary or "（模型未返回文本内容）"
             yield {"event": ev.META, "data": {"status": "done", "traces": traces}}
             yield {"event": ev.TEXT, "data": {"text": final_response}}
 
     async def _execute(self, config, inputs, *, collect_trace: bool = False):
+        graph = self._get_graph()
         traces = []
         last_ai_content = ""
         last_finish_summary = ""
 
         try:
-            async for event in self.graph.astream(inputs, stream_mode="updates", config=config):
+            async for event in graph.astream(inputs, stream_mode="updates", config=config):
                 for entry in _parse_event(event):
                     if collect_trace:
                         traces.append(entry["item"])
@@ -189,11 +190,8 @@ class AgentEngine:
                 "all_messages": [],
             }, traces
 
-        current_state = self.graph.get_state(config)
-        final_response = last_ai_content or last_finish_summary
-        if not final_response:
-            final_response = "（模型未返回文本内容）"
-
+        current_state = graph.get_state(config)
+        final_response = last_ai_content or last_finish_summary or "（模型未返回文本内容）"
         result = {
             "status": "done",
             "response": final_response,
@@ -202,8 +200,15 @@ class AgentEngine:
         return result, traces
 
     def _save(self, session_id: str, result: dict):
-        if result["status"] in ("done", "interrupted"):
-            if not result.get("all_messages"):
-                return
-            self.memory_store.save_session_history(session_id, result["all_messages"])
-            self.memory_store.save_execution_trace(session_id, result["all_messages"])
+        if result["status"] not in ("done", "interrupted"):
+            return
+        if not result.get("all_messages"):
+            return
+        memory_store = self._get_memory_store()
+        if memory_store is None:
+            return
+        try:
+            memory_store.save_session_history(session_id, result["all_messages"])
+            memory_store.save_execution_trace(session_id, result["all_messages"])
+        except Exception as e:
+            log.warning(f"⚠️ [引擎] 保存失败: {e}")

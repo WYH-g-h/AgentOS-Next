@@ -3,6 +3,7 @@ from langchain_core.messages import SystemMessage, AIMessage, ToolMessage
 from core.native.config import NATIVE_CONF, IS_CLOUD
 from core.logger import log
 from core.registry import get
+from core.definitions import keys
 from core.definitions.tokenizer import TokenizerProtocol
 from core.definitions.prompt_provider import PromptProviderProtocol
 
@@ -11,14 +12,18 @@ class ContextManager:
     def __init__(self):
         self.max_history_tokens = NATIVE_CONF["history_token_budget"]
         self.prompt_limit = NATIVE_CONF["prompt_limit"]
-        self.tokenizer: TokenizerProtocol = get("system.tokenizer", expect=TokenizerProtocol)
 
-        self._sys_cache_key = None
-        self._sys_cache_msg = None
-        self._sys_cache_tokens = 0
+    def _get_tokenizer(self):
+        try:
+            return get(keys.TOKENIZER, expect=TokenizerProtocol)
+        except Exception:
+            return None
 
     def _count_tokens(self, text) -> int:
-        return self.tokenizer.count(text)
+        tok = self._get_tokenizer()
+        if tok is None:
+            return len(str(text))
+        return tok.count(text)
 
     def _msg_tokens(self, msg) -> int:
         tokens = self._count_tokens(getattr(msg, "content", ""))
@@ -26,27 +31,19 @@ class ContextManager:
             tokens += self._count_tokens(str(msg.tool_calls))
         return tokens
 
-    def _build_system_message(self) -> tuple[SystemMessage, int]:
-        prompt_provider: PromptProviderProtocol = get("system.prompt_provider", expect=PromptProviderProtocol)
-        sys_prompt, cache_key = prompt_provider.build_system_prompt()
-
-        if cache_key == self._sys_cache_key:
-            return self._sys_cache_msg, self._sys_cache_tokens
-
+    def _build_system_message(self):
+        try:
+            prompt_provider = get(keys.PROMPT_PROVIDER, expect=PromptProviderProtocol)
+            sys_prompt, _ = prompt_provider.build_system_prompt()
+        except Exception:
+            sys_prompt = "你是 AI 助手。"
         tokens = self._count_tokens(sys_prompt)
         if tokens > self.prompt_limit:
-            log.warning(f"  -> ⚠️ [警告] 系统提示词过长 ({tokens} tokens)，可能导致本地模型爆显存！")
-
-        msg = SystemMessage(content=sys_prompt)
-        self._sys_cache_key, self._sys_cache_msg, self._sys_cache_tokens = cache_key, msg, tokens
-        return self._sys_cache_msg, self._sys_cache_tokens
+            log.warning(f"  -> ⚠️ [警告] 系统提示词过长 ({tokens} tokens)")
+        return SystemMessage(content=sys_prompt), tokens
 
     @staticmethod
     def _block_is_valid(block: list) -> bool:
-        """原子块闭合校验：
-        - AIMessage(tool_calls) 块：tool_calls id 集合必须等于块内 ToolMessage 的 tool_call_id 集合
-        - 孤立 ToolMessage 块：丢弃
-        """
         first = block[0]
         if isinstance(first, AIMessage) and getattr(first, "tool_calls", None):
             expected_ids = {tc["id"] for tc in first.tool_calls}
@@ -57,14 +54,9 @@ class ContextManager:
         return True
 
     def _select_native(self, history: list) -> tuple[list, int]:
-        """
-        从后往前按 token 预算保留历史，把 AIMessage(tool_calls) 和紧随的 ToolMessage
-        绑定为原子块，整块保留或整块丢弃；丢弃未闭合/孤立块（防止 API 400）。
-        """
         if not history:
             return [], 0
-
-        blocks: list[list] = []
+        blocks = []
         i = 0
         while i < len(history):
             msg = history[i]
@@ -78,7 +70,6 @@ class ContextManager:
             else:
                 blocks.append([msg])
                 i += 1
-
         valid_blocks = []
         for block in blocks:
             if self._block_is_valid(block):
@@ -95,7 +86,6 @@ class ContextManager:
                 break
             selected_blocks.append(block)
             used += block_tokens
-
         selected_blocks.reverse()
         selected = [m for block in selected_blocks for m in block]
         return selected, used
@@ -103,13 +93,10 @@ class ContextManager:
     def pack_for_agent(self, messages: list) -> list:
         sys_msg, sys_tokens = self._build_system_message()
         packed = [sys_msg]
-
         if not IS_CLOUD:
-            log.warning("  -> ⚠️ [大管家] 本地模式使用原生 tool 序列，若本地模型不支持 tool_calls 会失败，请改用云端或换支持 tool 的模型。")
-
+            log.warning("  -> ⚠️ [大管家] 本地模式使用原生 tool 序列，若本地模型不支持 tool_calls 会失败。")
         selected, history_tokens = self._select_native(messages)
         packed.extend(selected)
-
         final_tokens = sys_tokens + history_tokens
         log.info(
             f"  -> [大管家] 原生模式打包完成。共 {final_tokens} tokens"

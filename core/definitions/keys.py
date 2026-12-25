@@ -1,0 +1,21 @@
+# core/definitions/keys.py
+"""服务键常量：内核与扩展共用，避免魔法字符串。"""
+
+GRAPH_BUILDER = "graph.builder"
+LLM_PROVIDER = "llm.provider"
+TOOL_PROVIDER = "tool.provider"
+CONTEXT_PACKER = "context.packer"
+
+TOKENIZER = "system.tokenizer"
+PROMPT_PROVIDER = "system.prompt_provider"
+MEMORY_STORE = "memory.store"
+PROFILE = "system.profile"
+COMPRESSOR = "context.compressor"
+SANDBOX = "system.sandbox"
+WORKSPACE = "system.workspace"
+PATHS = "system.paths"
+ENV = "system.env"
+SKILL_ROUTER = "skill.router"
+RUNTIME_DB = "system.runtime_db"
+MCP_CLIENT = "mcp.client"
+EXTERNAL_LOADER = "tool.external_loader"
