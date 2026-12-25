@@ -25,7 +25,7 @@ def _ensure_defaults():
     """只注册缺失的内核默认服务（扩展已注册则不覆盖）。"""
     if keys.GRAPH_BUILDER not in _SERVICES:
         try:
-            from core.native.graph_builder import build_react_graph
+            from core.graph import build_react_graph
             _SERVICES[keys.GRAPH_BUILDER] = build_react_graph
             log.info("🔧 [Bootstrap] 注册内核默认 graph.builder")
         except Exception as e:
@@ -33,7 +33,7 @@ def _ensure_defaults():
 
     if keys.CONTEXT_PACKER not in _SERVICES:
         try:
-            from core.native.context_manager import ContextManager
+            from core.context import ContextManager
             _SERVICES[keys.CONTEXT_PACKER] = lambda: ContextManager().pack_for_agent
             log.info("🔧 [Bootstrap] 注册内核默认 context.packer")
         except Exception as e:

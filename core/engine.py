@@ -3,7 +3,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 import time
 from core.registry import get
 from core.definitions import keys
-from core.native.config import NATIVE_CONF
+from core.config import get_config as _get_cfg
 from core.logger import log
 from core import events as ev
 
@@ -64,7 +64,7 @@ class AgentEngine:
     def get_config(self, session_id: str):
         return {
             "configurable": {"thread_id": session_id},
-            "recursion_limit": NATIVE_CONF["recursion_limit"],
+            "recursion_limit": _get_cfg().get("recursion_limit", 60),
         }
 
     def _get_graph(self):

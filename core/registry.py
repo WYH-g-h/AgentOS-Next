@@ -4,12 +4,11 @@
 import importlib
 import pkgutil
 import sys
-import os
 import inspect
 import threading
 
 from core.logger import log
-from core.native.paths import PathService
+from extensions.native.paths import PathService
 
 
 # ---------- 全局状态单例（挂 sys.modules，防模块双份） ----------
