@@ -169,7 +169,7 @@ class ContextCompressor(ContextCompressorProtocol):
     def _resolve_context_window(self) -> int:
         """按当前默认模型取 context_window；拿不到 fallback 65536。"""
         try:
-            from extensions.native.llm_models import MODELS
+            from extensions.native.system.llm_models import MODELS
             provider = get("llm.provider")
             name = provider._resolve_name(None) if hasattr(provider, "_resolve_name") else None
             cfg = MODELS.get(name or "")

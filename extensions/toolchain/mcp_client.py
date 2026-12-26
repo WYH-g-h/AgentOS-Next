@@ -7,8 +7,8 @@ import threading
 import concurrent.futures
 
 from core.logger import log
-from extensions.native.paths import PathService
-from extensions.native.config import TIME_LIMIT, SENSITIVE_KEYS
+from extensions.native.system.paths import PathService
+from extensions.native.system.config import TIME_LIMIT, SENSITIVE_KEYS
 
 
 class MCPClient:

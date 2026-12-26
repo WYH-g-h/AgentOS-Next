@@ -1,6 +1,6 @@
 # plugins/native_plugins/native/prompt_provider.py
 import hashlib
-from extensions.native.config import NATIVE_CONF
+from extensions.native.system.config import NATIVE_CONF
 from core.registry import get
 from core.definitions import keys
 from core.definitions.prompt_provider import PromptProviderProtocol

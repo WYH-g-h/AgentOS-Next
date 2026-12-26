@@ -9,7 +9,7 @@
 """
 import os
 import json
-from extensions.native.paths import PathService
+from extensions.native.system.paths import PathService
 
 DEFAULT_MODELS = {
     "deepseek-chat": {

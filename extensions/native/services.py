@@ -4,17 +4,17 @@ from core.context import ContextManager
 from core.graph import build_react_graph
 from core.definitions import keys
 
-from extensions.native.paths import PathService
-from extensions.native.workspace import LocalFileWorkspace
-from extensions.native.skill_router import SkillRouter
-from extensions.native.memory_store import MemoryStore
-from extensions.native.env_provider import EnvProvider
-from extensions.native.sandbox import LocalSandbox
-from extensions.native.prompt_provider import PromptProvider
-from extensions.native.tokenizer import Tokenizer
-from extensions.native.llm_provider import LLMProvider
-from extensions.native.context_compressor import ContextCompressor
-from extensions.native.profile_provider import ProfileProvider
+from extensions.native.system.paths import PathService
+from extensions.native.memory.workspace import LocalFileWorkspace
+from extensions.native.context.skill_router import SkillRouter
+from extensions.native.memory.memory_store import MemoryStore
+from extensions.native.system.env_provider import EnvProvider
+from extensions.native.sandbox.sandbox import LocalSandbox
+from extensions.native.context.prompt_provider import PromptProvider
+from extensions.native.system.tokenizer import Tokenizer
+from extensions.native.llm.llm_provider import LLMProvider
+from extensions.native.context.context_compressor import ContextCompressor
+from extensions.native.system.profile_provider import ProfileProvider
 
 
 @service("system.paths")
@@ -84,7 +84,7 @@ def build_profile_provider():
 
 @service(keys.CONFIG)
 def build_config():
-    from extensions.native.config import NATIVE_CONF, IS_CLOUD, MAX_AGENT_STEPS
+    from extensions.native.system.config import NATIVE_CONF, IS_CLOUD, MAX_AGENT_STEPS
     cfg = dict(NATIVE_CONF)
     cfg["is_cloud"] = IS_CLOUD
     cfg["max_agent_steps"] = MAX_AGENT_STEPS

@@ -7,7 +7,7 @@
 import os
 import yaml
 
-from extensions.native.config import PROMPTS
+from extensions.native.system.config import PROMPTS
 from core.definitions.skill_router import SkillRouterProtocol
 from core.logger import log
 

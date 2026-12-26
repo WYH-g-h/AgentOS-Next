@@ -12,7 +12,7 @@ import os
 import datetime
 
 from core.registry import tool
-from extensions.native.paths import PathService
+from extensions.native.system.paths import PathService
 
 _paths = PathService()
 WORKSPACE_DIR = _paths.workspace_dir

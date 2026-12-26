@@ -2,8 +2,8 @@
 import os
 from core.logger import log
 from core.registry import get
-from extensions.native.llm_models import MODELS
-from extensions.native.config import DEFAULT_MODEL
+from extensions.native.system.llm_models import MODELS
+from extensions.native.system.config import DEFAULT_MODEL
 
 
 class LLMProvider:

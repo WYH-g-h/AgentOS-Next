@@ -4,7 +4,7 @@ import json
 import asyncio
 
 from core.logger import log
-from extensions.native.paths import PathService
+from extensions.native.system.paths import PathService
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
 _standard_tools_cache = None

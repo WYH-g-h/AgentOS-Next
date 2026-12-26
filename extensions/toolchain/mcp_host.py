@@ -1,6 +1,6 @@
 # core/toolchain/mcp_host.py
 from core.logger import log
-from extensions.native.config import IS_CLOUD
+from extensions.native.system.config import IS_CLOUD
 from core.registry import get
 
 from extensions.toolchain.local_tool_adapter import get_custom_tools

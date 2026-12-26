@@ -2,10 +2,10 @@
 import os
 import uuid
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
-from extensions.native.config import NATIVE_CONF
+from extensions.native.system.config import NATIVE_CONF
 from core.registry import get
 from core.definitions.memory_store import MemoryStoreProtocol
-from extensions.native.runtime_db import RuntimeDB
+from extensions.native.memory.runtime_db import RuntimeDB
 from core.definitions.paths import PathServiceProtocol
 
 

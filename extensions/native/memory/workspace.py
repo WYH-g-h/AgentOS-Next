@@ -2,7 +2,7 @@ import os
 import json
 import shutil
 import yaml
-from extensions.native.paths import PathService
+from extensions.native.system.paths import PathService
 from core.logger import log
 from core.definitions.workspace import WorkspaceProtocol
 

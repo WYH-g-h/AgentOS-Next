@@ -1,6 +1,6 @@
 import os
 import tiktoken
-from extensions.native.paths import PathService
+from extensions.native.system.paths import PathService
 from core.definitions.tokenizer import TokenizerProtocol
 
 

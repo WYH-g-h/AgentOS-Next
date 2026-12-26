@@ -89,7 +89,7 @@ async def health():
 
 @app.get("/models")
 async def list_models():
-    from extensions.native.llm_models import MODELS
+    from extensions.native.system.llm_models import MODELS
     try:
         provider = get("llm.provider")
         current_name = provider.current_name() if hasattr(provider, "current_name") else None

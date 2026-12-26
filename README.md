@@ -92,23 +92,40 @@ AgentOS-Next/
 │   ├── context.py                   # ContextManager（默认上下文打包，可被 override）
 │   ├── bootstrap.py                 # bootstrap(packages=())：scan + 默认服务 + Runtime(engine)
 │   └── definitions/                 # Protocol 契约 + keys.py（服务键常量）
-├── extensions/                      # 🧩 扩展：一切具体实现/配置/工具/适配
-│   ├── native/
-│   │   ├── paths.py / config.py / llm_models.py
-│   │   ├── tokenizer.py / env_provider.py / llm_provider.py
-│   │   ├── workspace.py / memory_store.py / runtime_db.py
-│   │   ├── sandbox.py / prompt_provider.py / skill_router.py
-│   │   ├── context_compressor.py / profile_provider.py
-│   │   ├── services.py              # native 服务注册（@service，含 system.config）
-│   │   └── hooks.py                 # before_tool 沙箱/凭证 + before_llm 压缩
-│   ├── toolchain/
+├── extensions/                      # 🧩 扩展：一切具体实现/配置/工具/适配（按作用域分组）
+│   ├── native/                      # 原生基础扩展（按作用域拆 5 子包）
+│   │   ├── __init__.py
+│   │   ├── services.py              # 集中注册（@service，含 system.config）
+│   │   ├── hooks.py                 # 生命周期钩子（before_tool 沙箱/凭证 + before_llm 压缩）
+│   │   ├── system/                  # 【系统作用域】基础设施
+│   │   │   ├── __init__.py
+│   │   │   ├── paths.py / config.py / llm_models.py
+│   │   │   ├── tokenizer.py / env_provider.py
+│   │   │   └── profile_provider.py
+│   │   ├── memory/                  # 【记忆作用域】workspace + SQLite 运行时 + MemoryStore
+│   │   │   ├── __init__.py
+│   │   │   ├── workspace.py / runtime_db.py / memory_store.py
+│   │   ├── context/                 # 【上下文作用域】提示词 + 技能路由 + 压缩
+│   │   │   ├── __init__.py
+│   │   │   ├── prompt_provider.py / skill_router.py
+│   │   │   └── context_compressor.py
+│   │   ├── sandbox/                 # 【安全作用域】沙箱
+│   │   │   ├── __init__.py
+│   │   │   └── sandbox.py
+│   │   └── llm/                     # 【模型作用域】LLM 提供者
+│   │       ├── __init__.py
+│   │       └── llm_provider.py
+│   ├── toolchain/                   # 【工具链作用域】MCP 底座 + ToolProvider
+│   │   ├── __init__.py
 │   │   ├── mcp_client.py / mcp_server.py / mcp_host.py
 │   │   ├── local_tool_adapter.py / external_tool_loader.py
 │   │   └── services.py              # tool.provider / tool.external_loader / toolchain.client
-│   ├── tools_native/
-│   │   ├── meta_tools.py            # 元工具
-│   │   └── efficiency_tools.py      # 提效工具
-│   └── external_plugins/
+│   ├── tools_native/                # 【工具实现作用域】内置工具（子进程扫描）
+│   │   ├── __init__.py
+│   │   ├── meta_tools.py            # 元工具：run_shell / python_execute / call_api
+│   │   └── efficiency_tools.py      # 提效工具：fs_read/write/append/list、finish_task、get_current_date
+│   └── external_plugins/            # 【外部适配作用域】外部 MCP 适配钩子
+│       ├── __init__.py
 │       └── hooks.py                 # blender_cwd_fix + external_tool_path_fix
 ├── entrypoints/                     # 🚪 入口（显式 PACKAGES 组合扩展）
 │   ├── streamlit_app.py / api_server.py / cli.py
