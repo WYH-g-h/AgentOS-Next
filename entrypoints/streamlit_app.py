@@ -7,13 +7,7 @@ if _PROJECT_ROOT not in sys.path:
 import streamlit as st
 import nest_asyncio
 from core.bootstrap import bootstrap
-
-PACKAGES = (
-    "extensions.native",
-    "extensions.toolchain",
-    "extensions.tools_native",
-    "extensions.external_plugins",
-)
+from entrypoints.packages import ALL as PACKAGES
 
 @st.cache_resource
 def init_system():

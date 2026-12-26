@@ -19,13 +19,7 @@ from core.bootstrap import bootstrap
 from core import events as ev
 from core.registry import get
 from langchain_core.messages import HumanMessage
-
-PACKAGES = (
-    "extensions.native",
-    "extensions.toolchain",
-    "extensions.tools_native",
-    "extensions.external_plugins",
-)
+from entrypoints.packages import ALL as PACKAGES
 
 _rt = None
 agent_engine = None

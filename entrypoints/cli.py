@@ -20,13 +20,7 @@ import atexit
 
 from core.bootstrap import bootstrap
 from core import events as ev
-
-PACKAGES = (
-    "extensions.native",
-    "extensions.toolchain",
-    "extensions.tools_native",
-    "extensions.external_plugins",
-)
+from entrypoints.packages import ALL as PACKAGES
 
 _loop = asyncio.new_event_loop()
 asyncio.set_event_loop(_loop)
