@@ -1,12 +1,23 @@
-# plugins/native_plugins/native/memory_store.py
+# extensions/native/memory/memory_store.py
 import os
 import uuid
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
-from extensions.native.system.config import NATIVE_CONF
+from core.config import get_config
 from core.registry import get
 from core.definitions.memory_store import MemoryStoreProtocol
 from extensions.native.memory.runtime_db import RuntimeDB
 from core.definitions.paths import PathServiceProtocol
+
+
+def _content_str(c) -> str:
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return " ".join(
+            b.get("text", "") for b in c
+            if isinstance(b, dict) and b.get("type") == "text"
+        )
+    return str(c or "")
 
 
 class MemoryStore(MemoryStoreProtocol):
@@ -41,9 +52,6 @@ class MemoryStore(MemoryStoreProtocol):
         if not messages:
             return
 
-        # 按 (user, assistant) 轮次成对分组，只保留「最终回答」：
-        #   - 无 tool_calls 的 AIMessage.content
-        #   - 或 finish_task 的 summary（finish_task 是 tool_call，回答在 args 里）
         rounds = []
 
         def _append_assistant(text: str):
@@ -56,21 +64,20 @@ class MemoryStore(MemoryStoreProtocol):
 
         for msg in messages:
             if isinstance(msg, HumanMessage):
-                rounds.append([{"role": "user", "content": msg.content}])
+                rounds.append([{"role": "user", "content": _content_str(msg.content)}])
             elif isinstance(msg, AIMessage):
                 tc = getattr(msg, "tool_calls", None)
                 if tc:
-                    # finish_task 的 summary 作为最终回答
                     for call in tc:
                         if call.get("name") == "finish_task":
                             summary = (call.get("args") or {}).get("summary", "")
                             if summary:
-                                _append_assistant(summary)
+                                _append_assistant(_content_str(summary))
                                 break
                 elif msg.content:
-                    _append_assistant(msg.content)
+                    _append_assistant(_content_str(msg.content))
 
-        budget = NATIVE_CONF["history_token_budget"] // 2
+        budget = get_config().get("history_token_budget", 100000) // 2
         kept_rounds = []
         used = 0
         for round_msgs in reversed(rounds):
@@ -89,13 +96,12 @@ class MemoryStore(MemoryStoreProtocol):
 
         self.db.save_messages(session_id, items)
 
-        # 统计
         tool_call_count = sum(
             1 for m in messages
             if isinstance(m, AIMessage) and getattr(m, "tool_calls", None)
         )
         token_total = sum(
-            self.tokenizer.count(getattr(m, "content", "") or "") for m in messages
+            self.tokenizer.count(_content_str(getattr(m, "content", "") or "")) for m in messages
         )
         self.db.update_stats(session_id, len(items), tool_call_count, token_total)
 
@@ -110,7 +116,7 @@ class MemoryStore(MemoryStoreProtocol):
             item = {
                 "role": "user" if isinstance(msg, HumanMessage) else (
                     "assistant" if isinstance(msg, AIMessage) else "tool"),
-                "content": getattr(msg, "content", "") or "",
+                "content": _content_str(getattr(msg, "content", "") or ""),
             }
             if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
                 item["tool_calls"] = msg.tool_calls

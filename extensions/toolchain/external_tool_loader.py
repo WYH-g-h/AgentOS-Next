@@ -1,4 +1,4 @@
-# core/toolchain/external_tool_loader.py
+# extensions/toolchain/external_tool_loader.py
 import os
 import json
 import asyncio

@@ -1,4 +1,4 @@
-# plugins/native_plugins/native/profile_provider.py
+# extensions/native/system/profile_provider.py
 import os
 import json
 from core.registry import get

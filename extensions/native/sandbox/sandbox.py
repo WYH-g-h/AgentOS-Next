@@ -1,4 +1,4 @@
-# plugins/native_plugins/native/sandbox.py
+# extensions/native/sandbox/sandbox.py
 import re
 import json
 import os

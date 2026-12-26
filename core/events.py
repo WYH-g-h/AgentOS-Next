@@ -13,6 +13,7 @@ META = "meta"
 TEXT = "text"
 END = "end"
 ERROR = "error"
+REASONING = "reasoning"
 
 
 def format_sse(chunk: dict) -> dict:

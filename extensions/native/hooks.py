@@ -1,4 +1,4 @@
-# plugins/native_plugins/hooks.py
+# extensions/native/hooks.py
 """
 原生核心钩子：
 - native_sandbox: before_tool 沙箱拦截 + call_api 凭证注入
@@ -35,25 +35,32 @@ def native_sandbox_interceptor(tool_name: str, args: dict):
     return None
 
 @hook(Events.BEFORE_LLM, hook_id="context_compressor")
-def context_compress_hook(state: dict, **kwargs):
+async def context_compress_hook(state: dict, **kwargs):
+    def _text_of_any(content) -> str:
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return " ".join(
+                b.get("text", "") for b in content
+                if isinstance(b, dict) and b.get("type") == "text"
+            )
+        return str(content or "")
     try:
         compressor = get("context.compressor")
         messages = state.get("messages", [])
         if not messages:
             return None
-
-        # 找当前 query（最后一条 HumanMessage）
         query = ""
         for m in reversed(messages):
             if m.__class__.__name__ == "HumanMessage":
-                query = getattr(m, "content", "") or ""
+                c = getattr(m, "content", "")
+                query = c if isinstance(c, str) else _text_of_any(c)
                 break
-
-        new_messages = compressor.compress(messages, query=query)
-        if new_messages is not messages and len(new_messages) != len(messages):
-            state["messages"] = new_messages
-        elif new_messages is not messages:
-            # 内容变了但长度没变（如 ToolMessage 被压缩）
+        if hasattr(compressor, "compress_async"):
+            new_messages = await compressor.compress_async(messages, query=query)
+        else:
+            new_messages = compressor.compress(messages, query=query)
+        if new_messages is not messages:
             state["messages"] = new_messages
     except Exception as e:
         log.warning(f"  -> ⚠️ [压缩钩子] 执行失败，跳过: {e}")

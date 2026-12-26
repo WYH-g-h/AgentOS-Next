@@ -1,4 +1,4 @@
-# core/native/paths.py
+# extensions/native/system/paths.py
 import os
 import sys
 

@@ -1,4 +1,4 @@
-# plugins/native_plugins/native/llm_provider.py
+# extensions/native/llm/llm_provider.py
 import os
 from core.logger import log
 from core.registry import get

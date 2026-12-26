@@ -1,4 +1,4 @@
-# core/native/config.py
+# extensions/native/memory/memory_store.py
 """
 原生引擎配置。分区：
 1. 模式选择（IS_CLOUD）
@@ -47,6 +47,7 @@ PROMPTS = {
 7. **扩展能力**：需要更多 CLI 命令或 API 域名时，直接编辑 `memory/sandbox_policy.json`，在 `extra_allowed_commands` / `extra_allowed_domains` 中追加（只增不减，黑名单不可绕过）。
 8. **安装插件**：需要外部 MCP 插件时，直接编辑 `memory/mcp_registry.json` 追加配置（格式 `{"name": {"command": "...", "args": [...], "transport": "stdio"}}`），下一轮自动生效。
 9. **领域技能**：遇到建模、GitHub、日志整理等特定领域任务时，**先按【系统技能库】指引 `fs_read` 对应 `SKILL.md`**，按其中 SOP 执行。没有匹配技能时再自行规划。
+10. **关键信息标注**：做架构决策/约束时用 `【决策】` 开头；验证结果用 `【验证】`；未完成项用 `【TODO】`；需回滚/注意的用 `【回滚】`。这些标记帮助上下文压缩保留关键信息。
 
 【长线任务记忆外置】：
 仅当预估任务需要 5 步以上，或涉及多项并发工具调用时，才需要在执行中调用 fs_write 将当前进度记录到 memory/agent/memories/progress.md。

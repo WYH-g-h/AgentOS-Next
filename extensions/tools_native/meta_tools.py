@@ -1,4 +1,4 @@
-# tools_native/meta_tools.py
+# extensions/tools_native/meta_tools.py
 """
 元工具层（Meta Tools）：
 最底层的通用执行原语，能表达任意外部动作。
@@ -204,7 +204,25 @@ def call_api(url: str, method: str = "GET", headers_json: str = "{}", body_json:
 
     try:
         with urllib.request.urlopen(req, timeout=TIME_LIMIT, context=context) as response:
-            return response.read().decode("utf-8", errors="replace")
+            text = response.read().decode("utf-8", errors="replace")
+            if len(text) > 15000:
+                try:
+                    data = json.loads(text)
+                    if isinstance(data, list):
+                        return json.dumps(
+                            {"_truncated": True, "_total": len(data), "_sample": data[:3]},
+                            ensure_ascii=False
+                        )[:15000]
+                    if isinstance(data, dict):
+                        return json.dumps(
+                            {"_truncated": True, "_keys": list(data.keys())[:20],
+                             "_sample": {k: str(v)[:200] for k, v in list(data.items())[:10]}},
+                            ensure_ascii=False
+                        )[:15000]
+                except Exception:
+                    pass
+                return text[:15000] + "\n...[响应过长，已截断]..."
+            return text
     except urllib.error.HTTPError as e:
         # HTTP 错误不抛异常，读出响应体后作为字符串返回，让模型能判断是端点问题还是参数问题
         body = ""

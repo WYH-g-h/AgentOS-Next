@@ -1,3 +1,4 @@
+# extensions/toolchain/mcp_server.py
 import sys
 import json
 from core.registry import scan_and_load, ALL_TOOLS_REGISTRY

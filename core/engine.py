@@ -8,6 +8,16 @@ from core.logger import log
 from core import events as ev
 
 
+def _text_of(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(
+            b.get("text", "") for b in content
+            if isinstance(b, dict) and b.get("type") == "text"
+        )
+    return str(content or "")
+
 def _parse_event(event: dict) -> list[dict]:
     """把 graph.astream 的一个 update event 解析成统一条目列表（stream_trace / _execute 共用）。"""
     out = []
@@ -18,6 +28,20 @@ def _parse_event(event: dict) -> list[dict]:
         timestamp = time.strftime("%H:%M:%S", time.localtime())
 
         if node_name == "agent" and isinstance(msg, AIMessage):
+            # reasoning_content（deepseek-reasoner）
+            rc = (
+                    (getattr(msg, "additional_kwargs", {}) or {}).get("reasoning_content")
+                    or (getattr(msg, "response_metadata", {}) or {}).get("reasoning_content")
+            )
+            if rc:
+                rc_s = str(rc)[:2000]
+                out.append({
+                    "item": {"type": "reasoning", "time": timestamp, "desc": "🧠 模型思考过程", "content": rc_s},
+                    "event": {"event": ev.REASONING, "data": {"time": timestamp, "content": rc_s}},
+                    "ai_content": "",
+                    "finish_summary": "",
+                })
+
             if getattr(msg, "tool_calls", []):
                 for tc in msg.tool_calls:
                     item = {
@@ -34,16 +58,18 @@ def _parse_event(event: dict) -> list[dict]:
                         "finish_summary": tc["args"].get("summary", "") if tc["name"] == "finish_task" else "",
                     })
             if msg.content:
-                item = {"type": "text", "time": timestamp, "desc": "💬 模型直接回答"}
-                out.append({
-                    "item": item,
-                    "event": {"event": ev.TEXT_DONE, "data": {"time": timestamp, "desc": item["desc"]}},
-                    "ai_content": msg.content,
-                    "finish_summary": "",
-                })
+                text = _text_of(msg.content)
+                if text:
+                    item = {"type": "text", "time": timestamp, "desc": "💬 模型直接回答"}
+                    out.append({
+                        "item": item,
+                        "event": {"event": ev.TEXT_DONE, "data": {"time": timestamp, "desc": item["desc"]}},
+                        "ai_content": text,
+                        "finish_summary": "",
+                    })
 
         elif node_name == "tools":
-            content = str(msg.content)
+            content = _text_of(msg.content)
             preview = content[:100] + "..." if len(content) > 100 else content
             item = {
                 "type": "tool_result", "time": timestamp,
@@ -51,12 +77,12 @@ def _parse_event(event: dict) -> list[dict]:
             }
             out.append({
                 "item": item,
-                "event": {"event": ev.TOOL_RESULT, "data": {"preview": preview, "time": timestamp, "desc": item["desc"]}},
+                "event": {"event": ev.TOOL_RESULT,
+                          "data": {"preview": preview, "time": timestamp, "desc": item["desc"]}},
                 "ai_content": "",
                 "finish_summary": "",
             })
     return out
-
 
 class AgentEngine:
     """无实例状态：不持有 graph/memory_store，每次现 get + 降级。"""
@@ -101,17 +127,36 @@ class AgentEngine:
 
         return {"messages": msgs, "steps": 0, "recent_calls": []}
 
-    async def chat(self, session_id: str, user_input: str) -> dict:
+    @staticmethod
+    def _build_human_content(user_input: str, images: list[str] | None = None):
+        if not images:
+            return user_input
+        blocks = []
+        if user_input:
+            blocks.append({"type": "text", "text": user_input})
+        for img in images:
+            if not isinstance(img, str) or not img.strip():
+                continue
+            if img.startswith(("http://", "https://", "data:")):
+                url = img
+            else:
+                url = f"data:image/png;base64,{img}"
+            blocks.append({"type": "image_url", "image_url": {"url": url}})
+        return blocks
+
+    async def chat(self, session_id: str, user_input: str, images: list[str] | None = None) -> dict:
         config = self.get_config(session_id)
-        inputs = self._build_inputs(session_id, user_input)
+        content = self._build_human_content(user_input, images)
+        inputs = self._build_inputs(session_id, content)
         result, _ = await self._execute(config, inputs, collect_trace=False)
         self._save(session_id, result)
         return result
 
-    async def stream_trace(self, session_id: str, user_input: str):
+    async def stream_trace(self, session_id: str, user_input: str, images: list[str] | None = None):
         graph = self._get_graph()
         config = self.get_config(session_id)
-        inputs = self._build_inputs(session_id, user_input)
+        content = self._build_human_content(user_input, images)
+        inputs = self._build_inputs(session_id, content)
 
         traces = []
         last_ai_content = ""

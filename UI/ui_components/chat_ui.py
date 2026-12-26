@@ -21,6 +21,18 @@ def render(ctx):
         with st.chat_message("user" if isinstance(msg, HumanMessage) else "assistant"):
             st.write(msg.content)
 
+    # 图片上传（多模态输入，需模型支持 vision）
+    uploaded = st.file_uploader(
+        "附加图片（可选，需模型支持 vision）",
+        type=["png", "jpg", "jpeg", "webp"],
+        key="chat_img_upload",
+    )
+    chat_images = []
+    if uploaded is not None:
+        import base64
+        b64 = base64.b64encode(uploaded.getvalue()).decode()
+        chat_images.append(f"data:{uploaded.type};base64,{b64}")
+
     # 2. 底部输入框
     user_query = st.chat_input("请输入你的指令...")
 
@@ -47,7 +59,9 @@ def render(ctx):
 
             async def run():
                 nonlocal full_text, traces, status
-                async for chunk in engine.stream_trace(st.session_state.session_id, user_query):
+                async for chunk in engine.stream_trace(
+                        st.session_state.session_id, user_query, images=chat_images or None
+                ):
                     ev = chunk.get("event")
                     data = chunk.get("data", {})
 
@@ -80,6 +94,11 @@ def render(ctx):
                         status = data.get("status", "done")
                     elif ev == "text":
                         full_text = data.get("text", "")
+                    elif ev == "reasoning":
+                        traces.append({
+                            "type": "reasoning", "time": data.get("time", ""),
+                            "content": data.get("content", "")
+                        })
 
             _chat_loop.run_until_complete(run())
 

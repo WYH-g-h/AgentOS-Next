@@ -21,6 +21,22 @@ class ContextManager:
             return None
 
     def _count_tokens(self, text) -> int:
+        if text is None:
+            return 0
+        if isinstance(text, list):
+            total = 0
+            for block in text:
+                if isinstance(block, dict):
+                    btype = block.get("type")
+                    if btype == "text":
+                        total += self._count_tokens(block.get("text", ""))
+                    elif btype in ("image_url", "image"):
+                        total += 85
+                    else:
+                        total += self._count_tokens(str(block))
+                else:
+                    total += self._count_tokens(str(block))
+            return total
         tok = self._get_tokenizer()
         if tok is None:
             return len(str(text))

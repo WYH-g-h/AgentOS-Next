@@ -1,4 +1,4 @@
-# tools_native/efficiency_tools.py
+# extensions/tools_native/efficiency_tools.py
 """
 提效工具层（Efficiency Tools）：
 对元工具的高频低风险封装——模型优先调用它们，减少试错和 token 消耗。
@@ -62,8 +62,15 @@ def fs_read(filepath: str) -> str:
     target_path = _safe_join(WORKSPACE_DIR, filepath)
     if not target_path or not os.path.exists(target_path):
         raise FileNotFoundError(f"文件不存在或访问越界: {filepath}")
-    with open(target_path, 'r', encoding='utf-8') as f:
-        return f.read()
+    try:
+        with open(target_path, 'r', encoding='utf-8') as f:
+            return f.read()
+    except UnicodeDecodeError:
+        size = os.path.getsize(target_path)
+        return (
+            f"⚠️ 这是二进制文件（{size} 字节），fs_read 无法按文本读取。"
+            f"请用 python_execute 处理（如 PIL 读图 / pandas 读表），或向用户说明。"
+        )
 
 
 @tool

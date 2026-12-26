@@ -1,3 +1,4 @@
+# extensions/native/memory/workspace
 import os
 import json
 import shutil

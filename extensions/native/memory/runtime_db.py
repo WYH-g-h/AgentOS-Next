@@ -1,4 +1,4 @@
-# plugins/native_plugins/native/runtime_db.py
+# extensions/native/memory/runtime_db.py
 """
 运行时状态 SQLite 库（workspace/.runtime/state.db）。
 替代旧的 memory/sessions/*.json 与 memory/traces/*.json。

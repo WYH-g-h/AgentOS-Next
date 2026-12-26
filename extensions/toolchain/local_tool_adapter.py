@@ -1,4 +1,4 @@
-# core/toolchain/local_tool_adapter.py
+# extensions/toolchain/local_tool_adapter.py
 from pydantic import create_model
 from langchain_core.tools import StructuredTool
 import typing

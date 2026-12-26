@@ -15,3 +15,5 @@ def render_trace(traces):
             st.success(f"**[{t['time']}]** {t['desc']}\n\n> {t['preview']}")
         elif t["type"] == "text":
             st.write(f"**[{t['time']}]** {t['desc']}")
+        elif t.get("type") == "reasoning":
+            st.caption(f"**[{t.get('time','')}]** 🧠 {t.get('content','')[:500]}")

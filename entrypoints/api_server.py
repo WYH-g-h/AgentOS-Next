@@ -49,6 +49,7 @@ app.add_middleware(
 class ChatRequest(BaseModel):
     session_id: str
     query: str
+    images: Optional[list[str]] = None
 
 
 class ChatResponse(BaseModel):
@@ -168,7 +169,7 @@ async def get_session_traces(session_id: str):
 @app.post("/chat", response_model=ChatResponse)
 async def chat(req: ChatRequest):
     try:
-        res = await agent_engine.chat(req.session_id, req.query)
+        res = await agent_engine.chat(req.session_id, req.query, images=req.images)
         return ChatResponse(status=res["status"], response=res["response"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -178,7 +179,7 @@ async def chat(req: ChatRequest):
 async def chat_stream(req: ChatRequest):
     async def event_generator():
         try:
-            async for chunk in agent_engine.stream_trace(req.session_id, req.query):
+            async for chunk in agent_engine.stream_trace(req.session_id, req.query, images=req.images):
                 yield ev.format_sse(chunk)
             yield ev.format_sse({"event": ev.END, "data": {}})
         except Exception as e:

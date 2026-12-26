@@ -1,4 +1,4 @@
-# plugins/native_plugins/native/context_compressor.py
+# extensions/native/context/context_compressor.py
 """
 上下文规则压缩器（不调 LLM，确定性）。
 5 步：
@@ -117,15 +117,36 @@ def _block_priority(block: list) -> int:
 def _block_tokens(block: list, tokenizer) -> int:
     total = 0
     for m in block:
-        total += tokenizer.count(getattr(m, "content", "") or "")
+        c = getattr(m, "content", None)
+        if isinstance(c, list):
+            for b in c:
+                if isinstance(b, dict):
+                    if b.get("type") == "text":
+                        total += tokenizer.count(b.get("text", ""))
+                    elif b.get("type") in ("image_url", "image"):
+                        total += 85
+                    else:
+                        total += tokenizer.count(str(b))
+                else:
+                    total += tokenizer.count(str(b))
+        else:
+            total += tokenizer.count(c or "")
         if getattr(m, "tool_calls", None):
             total += tokenizer.count(str(m.tool_calls))
     return total
 
+def _text_of_any(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return str(content or "")
 
 class ContextCompressor(ContextCompressorProtocol):
     def __init__(self):
         self.tokenizer = get("system.tokenizer")
+        self.keep_recent_rounds = int(os.environ.get("AGENT_COMPRESS_KEEP_ROUNDS", "3"))
+        self._cache = {}
 
         # ---- 阈值：按当前模型 context_window 算，env 可覆盖 ----
         window = self._resolve_context_window()
@@ -145,7 +166,6 @@ class ContextCompressor(ContextCompressorProtocol):
         if os.environ.get("AGENT_COMPRESS_HARD_LIMIT", "").isdigit():
             self.hard_limit = int(os.environ["AGENT_COMPRESS_HARD_LIMIT"])
         self.hard_limit = max(self.hard_limit, 1500)
-        self.keep_recent_rounds = int(os.environ.get("AGENT_COMPRESS_KEEP_ROUNDS", "3"))
 
         log.info(
             f"  -> 🗜️ [压缩器] context_window={window}, "
@@ -154,8 +174,11 @@ class ContextCompressor(ContextCompressorProtocol):
         )
 
     def _current_limits(self) -> tuple[int, int]:
-        """动态算当前 soft/hard：profile 的 history_token_budget 优先（每次读，切 profile 立即生效）。"""
-        soft, hard = self.soft_limit, self.hard_limit
+        soft, hard = self.soft_limit, self.hard_limit  # __init__ 已含 env 覆盖
+        # env 优先级最高：若设了 env，不再被 profile 覆盖
+        if os.environ.get("AGENT_COMPRESS_SOFT_LIMIT", "").isdigit() or os.environ.get("AGENT_COMPRESS_HARD_LIMIT",
+                                                                                       "").isdigit():
+            return soft, hard
         try:
             pb = get("system.profile").current().get("history_token_budget")
             if pb:
@@ -181,11 +204,27 @@ class ContextCompressor(ContextCompressorProtocol):
 
     # ---------- helpers ----------
 
+    def _count_content(self, content) -> int:
+        if isinstance(content, list):
+            total = 0
+            for b in content:
+                if isinstance(b, dict):
+                    bt = b.get("type")
+                    if bt == "text":
+                        total += self.tokenizer.count(b.get("text", ""))
+                    elif bt in ("image_url", "image"):
+                        total += 85
+                    else:
+                        total += self.tokenizer.count(str(b))
+                else:
+                    total += self.tokenizer.count(str(b))
+            return total
+        return self.tokenizer.count(content or "")
+
     def _count(self, msg) -> int:
-        tokens = self.tokenizer.count(getattr(msg, "content", "") or "")
-        if getattr(msg, "tool_calls", None):
-            tokens += self.tokenizer.count(str(msg.tool_calls))
-        return tokens
+        return self._count_content(getattr(msg, "content", None)) + (
+            self.tokenizer.count(str(msg.tool_calls)) if getattr(msg, "tool_calls", None) else 0
+        )
 
     def _total(self, messages: list) -> int:
         return sum(self._count(m) for m in messages)
@@ -215,6 +254,8 @@ class ContextCompressor(ContextCompressorProtocol):
 
     def _compress_tool_output(self, msg):
         content = getattr(msg, "content", "") or ""
+        if isinstance(content, list):
+            return msg   # 多模态不压缩
         if len(content) <= SHORT_LIMIT:
             return msg
 
@@ -246,11 +287,24 @@ class ContextCompressor(ContextCompressorProtocol):
     def compress(self, messages: list, query: str = "") -> list:
         if not messages:
             return messages
+        try:
+            import hashlib, json as _json
+            sig = hashlib.md5(
+                (_json.dumps([str(getattr(m, "content", ""))[:500] for m in messages], ensure_ascii=False) + (
+                            query or "")).encode()
+            ).hexdigest()
+            if sig in self._cache:
+                return self._cache[sig]
+        except Exception:
+            sig = None
 
         soft, hard = self._current_limits()
-
         total = self._total(messages)
         if total <= soft:
+            if sig:
+                self._cache[sig] = messages
+                if len(self._cache) > 32:
+                    self._cache.pop(next(iter(self._cache)))
             return messages
 
         compressible, protected = self._split_protected(messages)
@@ -267,10 +321,12 @@ class ContextCompressor(ContextCompressorProtocol):
         new_total = self._total(new_messages)
         if new_total <= hard:
             log.info(f"  -> 🗜️ [压缩] {total} → {new_total} tokens（规则层）")
+            if sig: self._cache[sig] = new_messages
             return new_messages
-
+        out = self._aggressive_trim_by_blocks(new_messages, total, soft, hard)
         log.warning(f"  -> ⚠️ [压缩] 规则压后仍 {new_total} > hard_limit {hard}，按原子块激进丢弃")
-        return self._aggressive_trim_by_blocks(new_messages, total, soft, hard)
+        if sig: self._cache[sig] = out
+        return out
 
     def _aggressive_trim_by_blocks(self, messages: list, orig_total: int, soft: int = None, hard: int = None) -> list:
         if soft is None or hard is None:
@@ -303,3 +359,52 @@ class ContextCompressor(ContextCompressorProtocol):
             f"（原子块丢弃 {dropped_count}/{len(blocks)} 块，保护区 {len(protected)} 条）"
         )
         return out
+    async def compress_async(self, messages: list, query: str = "") -> list:
+        out = self.compress(messages, query)
+        # 规则层后仍超 hard 且开了 LLM 摘要 → LLM 兜底
+        if os.environ.get("AGENT_COMPRESS_LLM_SUMMARY", "").lower() not in ("1", "true", "yes"):
+            return out
+        soft, hard = self._current_limits()
+        if self._total(out) <= hard:
+            return out
+        # 取低优先级块做 LLM 摘要
+        compressible, protected = self._split_protected(out)
+        blocks = _group_atomic_blocks(compressible)
+        low_blocks = [b for b in blocks if _block_priority(b) < KEEP_PRIO]
+        if not low_blocks:
+            return out
+        summary = await self._llm_summarize_blocks(low_blocks, query)
+        if not summary:
+            return out
+        from langchain_core.messages import HumanMessage
+        summary_msg = HumanMessage(content=f"【压缩摘要】\n{summary}")
+        high_blocks = [b for b in blocks if _block_priority(b) >= KEEP_PRIO]
+        high_msgs = [m for b in high_blocks for m in b]
+        new = high_msgs + [summary_msg] + protected
+        log.info(f"  -> 🗜️ [压缩] LLM 摘要层：{self._total(out)} → {self._total(new)} tokens")
+        return new
+
+    async def _llm_summarize_blocks(self, blocks, query):
+        try:
+            from core.registry import get
+            from core.definitions import keys
+            llm = get(keys.LLM_PROVIDER).get()
+        except Exception:
+            return None
+        text = "\n".join(
+            f"[{_classify(m)[0]}] {str(getattr(m,'content',''))[:1500]}"
+            for b in blocks for m in b
+        )[:8000]
+        prompt = (
+            f"Given the search query: {query or '(none)'}\n"
+            "Compress the following conversation history into a concise summary.\n"
+            "Keep: architecture decisions/constraints, file changes, verification pass/fail, TODOs.\n"
+            "Drop: redundant tool outputs (keep pass/fail conclusion only).\n"
+            "Output plain text summary (Chinese if content is Chinese).\n---\n" + text
+        )
+        try:
+            resp = await llm.ainvoke(prompt)
+            return _text_of_any(getattr(resp, "content", str(resp)))
+        except Exception as e:
+            log.warning(f"LLM 摘要失败: {e}")
+            return None

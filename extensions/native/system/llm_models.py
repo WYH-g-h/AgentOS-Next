@@ -1,4 +1,4 @@
-# core/native/llm_models.py
+# extensions/native/system/llm_models.py
 """
 模型注册表：内置默认模型 + 可选 <base_dir>/config/models.json 覆盖/追加。
 条目字段：

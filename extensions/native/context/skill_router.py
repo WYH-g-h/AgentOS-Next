@@ -1,4 +1,4 @@
-# plugins/native_plugins/native/skill_router.py
+# extensions/native/context/skill_router.py
 """
 技能路由：只扫描种子技能目录（仓库 skills/，随仓库分发），
 生成 system prompt 里的稳定技能列表。
