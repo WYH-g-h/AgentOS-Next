@@ -6,9 +6,10 @@
 """
 import os
 
-from core.registry import hook, get, Events
-from core.logger import log
 from core.definitions.paths import PathServiceProtocol
+from core.logger import log
+from core.registry import Events, get, hook
+
 # 本地 9 工具（这些走 fs_*/run_shell/python_execute，相对路径已基于 workspace，不需要改写）
 # 当前分布：tools_native/meta_tools.py（run_shell/python_execute/call_api）
 #          tools_native/efficiency_tools.py（fs_*/finish_task/get_current_date）

@@ -1,27 +1,29 @@
-"""
-极简服务注册表（微内核）。
-"""
+# core/registry.py
 import importlib
+import inspect
 import pkgutil
 import sys
-import inspect
 import threading
+from typing import Any
 
 from core.logger import log
-from extensions.native.system.paths import PathService
 
 
 # ---------- 全局状态单例（挂 sys.modules，防模块双份） ----------
-_state = sys.modules.get("core._registry_state")
-if _state is None:
-    class _RegistryState:
-        SERVICES = {}
-        INSTANCES = {}
-        HOOKS = {}
-        ALL_TOOLS_REGISTRY = {}
-        SCANNED_PACKAGES = set()
-        GET_LOCK = threading.RLock()
+class _RegistryState:
+    SERVICES: dict[str, Any] = {}
+    INSTANCES: dict[str, Any] = {}
+    HOOKS: dict[str, dict[str, Any]] = {}
+    ALL_TOOLS_REGISTRY: dict[str, Any] = {}
+    SCANNED_PACKAGES: set[str] = set()
+    GET_LOCK: Any = None
 
+    def __init__(self):
+        self.GET_LOCK = threading.RLock()
+
+
+_state: Any = sys.modules.get("core._registry_state")
+if _state is None:
     _state = _RegistryState()
     sys.modules["core._registry_state"] = _state
 
@@ -31,7 +33,6 @@ _HOOKS = _state.HOOKS
 ALL_TOOLS_REGISTRY = _state.ALL_TOOLS_REGISTRY
 _scanned_packages = _state.SCANNED_PACKAGES
 _get_lock = _state.GET_LOCK
-_has_scanned = False
 
 
 class Events:
@@ -49,17 +50,11 @@ def scan_and_load(package_name: str):
     if package_name in _scanned_packages:
         return
     _scanned_packages.add(package_name)
-    try:
-        PathService().ensure_sys_path()
-    except Exception as e:
-        print(f"❌ 无法定位项目根目录: {e}", file=sys.stderr)
-        return
 
     try:
         package = importlib.import_module(package_name)
-    except ImportError:
-        _root = PathService().base_dir
-        print(f"❌ 找不到包: {package_name}，请检查路径: {_root}", file=sys.stderr)
+    except ImportError as e:
+        print(f"❌ 找不到包: {package_name}（{e}）。请检查 sys.path 是否包含项目根。", file=sys.stderr)
         return
 
     for _, module_name, is_pkg in pkgutil.walk_packages(package.__path__, package_name + "."):
@@ -94,7 +89,7 @@ def service(key: str, override: bool = False):
     return decorator
 
 
-def hook(event_name: str, hook_id: str = None, override: bool = False):
+def hook(event_name: str, hook_id: str | None = None, override: bool = False):
     """
     装饰器：注册生命周期钩子
     :param event_name: 事件名（建议用 Events 常量）

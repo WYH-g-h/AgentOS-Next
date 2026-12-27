@@ -1,11 +1,12 @@
 # extensions/toolchain/external_tool_loader.py
-import os
-import json
 import asyncio
+import json
+import os
+
+from langchain_mcp_adapters.client import MultiServerMCPClient
 
 from core.logger import log
 from extensions.native.system.paths import PathService
-from langchain_mcp_adapters.client import MultiServerMCPClient
 
 _standard_tools_cache = None
 _standard_tools_mtime = -1
@@ -31,7 +32,7 @@ async def get_external_plugins_tools():
         return _standard_tools_cache
 
     try:
-        with open(MCP_REGISTRY_FILE, 'r', encoding='utf-8') as f:
+        with open(MCP_REGISTRY_FILE, encoding='utf-8') as f:
             servers_config = json.load(f)
             if not servers_config:
                 _standard_tools_cache = []
@@ -50,7 +51,7 @@ async def get_external_plugins_tools():
         _standard_tools_cache = tools
         _standard_tools_mtime = mtime
         return tools
-    except asyncio.TimeoutError:
+    except TimeoutError:
         log.error("  -> [MCP Host] 拉取外部插件工具超时（30s）")
         _standard_tools_cache = []
         _standard_tools_mtime = mtime

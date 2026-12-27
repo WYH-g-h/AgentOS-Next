@@ -1,8 +1,9 @@
 # extensions/native/system/profile_provider.py
-import os
 import json
-from core.registry import get
+import os
+
 from core.logger import log
+from core.registry import get
 
 
 class ProfileProvider:
@@ -24,7 +25,7 @@ class ProfileProvider:
             mtime = os.path.getmtime(self._profiles_path)
             if mtime == self._mtime:
                 return
-            with open(self._profiles_path, "r", encoding="utf-8") as f:
+            with open(self._profiles_path, encoding="utf-8") as f:
                 data = json.load(f) or {}
             self._profiles = data.get("profiles") or {}
             self._default_id = data.get("default") or "coder-normal"

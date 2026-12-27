@@ -12,12 +12,11 @@
          role TEXT, content TEXT, tool_calls TEXT, tool_call_id TEXT,
          tool_name TEXT, created_at REAL)
 """
+import json
 import os
 import sqlite3
-import json
-import time
 import threading
-
+import time
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (

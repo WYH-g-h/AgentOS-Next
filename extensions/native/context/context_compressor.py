@@ -8,13 +8,14 @@
   4. 低优先级 ToolMessage 按长度分档压缩（短原样 / 中头尾+结构提取 / 超长同样头尾+结构，不落盘）
   5. 预算循环：压到 soft_limit 以下；仍超 hard_limit 则按【原子块】更激进地丢低优先级
 """
-import os
 import json
-from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
-from core.definitions.context_compressor import ContextCompressorProtocol
-from core.registry import get
-from core.logger import log
+import os
 
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from core.definitions.context_compressor import ContextCompressorProtocol
+from core.logger import log
+from core.registry import get
 
 SHORT_LIMIT = 4000
 MEDIUM_LIMIT = 15000
@@ -145,49 +146,21 @@ def _text_of_any(content) -> str:
 class ContextCompressor(ContextCompressorProtocol):
     def __init__(self):
         self.tokenizer = get("system.tokenizer")
-        self.keep_recent_rounds = int(os.environ.get("AGENT_COMPRESS_KEEP_ROUNDS", "3"))
         self._cache = {}
-
-        # ---- 阈值：按当前模型 context_window 算，env 可覆盖 ----
-        window = self._resolve_context_window()
-        self.soft_limit = int(window * 0.5)
-        self.hard_limit = int(window * 0.75)
-        # ---- profile 的 history_token_budget 覆盖（非 null） ----
-        try:
-            prof = get("system.profile").current()
-            pb = prof.get("history_token_budget")
-            if pb:
-                self.soft_limit = int(pb)
-                self.hard_limit = int(int(pb) * 1.5)
-        except Exception:
-            pass
-        if os.environ.get("AGENT_COMPRESS_SOFT_LIMIT", "").isdigit():
-            self.soft_limit = int(os.environ["AGENT_COMPRESS_SOFT_LIMIT"])
-        if os.environ.get("AGENT_COMPRESS_HARD_LIMIT", "").isdigit():
-            self.hard_limit = int(os.environ["AGENT_COMPRESS_HARD_LIMIT"])
-        self.hard_limit = max(self.hard_limit, 1500)
-
-        log.info(
-            f"  -> 🗜️ [压缩器] context_window={window}, "
-            f"soft={self.soft_limit}, hard={self.hard_limit}, "
-            f"keep_recent_rounds={self.keep_recent_rounds}"
-        )
+    def _keep_recent_rounds(self) -> int:
+        from core.config import get_config
+        return int(get_config().get("keep_recent_rounds", 3))
 
     def _current_limits(self) -> tuple[int, int]:
-        soft, hard = self.soft_limit, self.hard_limit  # __init__ 已含 env 覆盖
-        # env 优先级最高：若设了 env，不再被 profile 覆盖
-        if os.environ.get("AGENT_COMPRESS_SOFT_LIMIT", "").isdigit() or os.environ.get("AGENT_COMPRESS_HARD_LIMIT",
-                                                                                       "").isdigit():
-            return soft, hard
-        try:
-            pb = get("system.profile").current().get("history_token_budget")
-            if pb:
-                soft = int(pb)
-                hard = int(int(pb) * 1.5)
-        except Exception:
-            pass
-        hard = max(hard, 1500)
-        return soft, hard
+        from core.config import get_config
+        cfg = get_config()
+        soft = cfg.get("soft_limit")
+        hard = cfg.get("hard_limit")
+        if soft is None or hard is None:
+            window = self._resolve_context_window()
+            soft = soft if soft is not None else int(window * 0.5)
+            hard = hard if hard is not None else int(window * 0.75)
+        return int(soft), max(int(hard), 1500)
 
     def _resolve_context_window(self) -> int:
         """按当前默认模型取 context_window；拿不到 fallback 65536。"""
@@ -230,6 +203,7 @@ class ContextCompressor(ContextCompressorProtocol):
         return sum(self._count(m) for m in messages)
 
     def _split_protected(self, messages: list) -> tuple[list, list]:
+        keep_recent_rounds = self._keep_recent_rounds()
         blocks = _group_atomic_blocks(messages)
 
         cut_by_rounds = len(blocks)
@@ -237,7 +211,7 @@ class ContextCompressor(ContextCompressorProtocol):
         for idx in range(len(blocks) - 1, -1, -1):
             if isinstance(blocks[idx][0], HumanMessage):
                 rounds_from_tail += 1
-                if rounds_from_tail >= self.keep_recent_rounds:
+                if rounds_from_tail >= keep_recent_rounds:
                     cut_by_rounds = idx
                     break
 
@@ -288,7 +262,8 @@ class ContextCompressor(ContextCompressorProtocol):
         if not messages:
             return messages
         try:
-            import hashlib, json as _json
+            import hashlib
+            import json as _json
             sig = hashlib.md5(
                 (_json.dumps([str(getattr(m, "content", ""))[:500] for m in messages], ensure_ascii=False) + (
                             query or "")).encode()
@@ -321,11 +296,13 @@ class ContextCompressor(ContextCompressorProtocol):
         new_total = self._total(new_messages)
         if new_total <= hard:
             log.info(f"  -> 🗜️ [压缩] {total} → {new_total} tokens（规则层）")
-            if sig: self._cache[sig] = new_messages
+            if sig:
+                self._cache[sig] = new_messages
             return new_messages
         out = self._aggressive_trim_by_blocks(new_messages, total, soft, hard)
         log.warning(f"  -> ⚠️ [压缩] 规则压后仍 {new_total} > hard_limit {hard}，按原子块激进丢弃")
-        if sig: self._cache[sig] = out
+        if sig:
+            self._cache[sig] = out
         return out
 
     def _aggressive_trim_by_blocks(self, messages: list, orig_total: int, soft: int = None, hard: int = None) -> list:
@@ -386,8 +363,8 @@ class ContextCompressor(ContextCompressorProtocol):
 
     async def _llm_summarize_blocks(self, blocks, query):
         try:
-            from core.registry import get
             from core.definitions import keys
+            from core.registry import get
             llm = get(keys.LLM_PROVIDER).get()
         except Exception:
             return None

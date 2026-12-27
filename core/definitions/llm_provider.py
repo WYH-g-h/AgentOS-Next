@@ -1,5 +1,5 @@
 # core/definitions/llm_provider.py
-from typing import Protocol, runtime_checkable, Any
+from typing import Any, Protocol, runtime_checkable
 
 
 @runtime_checkable
@@ -15,3 +15,13 @@ class LLMProviderProtocol(Protocol):
     """
     def get(self, name: str | None = ...) -> Any: ...
     def list(self) -> list[str]: ...
+
+    # ---- 以下为可选语义方法：内核通过 getattr 探测，缺失时用默认回退 ----
+
+    def extract_reasoning(self, msg) -> str | None:
+        """
+        从 AIMessage 提取推理过程文本（reasoning_content）。
+        默认回退（内核）：读 additional_kwargs / response_metadata 的 reasoning_content。
+        其他 provider（如 Claude thinking blocks）可覆写。
+        """
+        ...

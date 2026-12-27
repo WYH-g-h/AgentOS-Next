@@ -1,13 +1,13 @@
-# extensions/native/memory/memory_store.py
+# extensions/native/system/config.py
 """
 原生引擎配置。分区：
 1. 模式选择（IS_CLOUD）
 2. 提示词（PROMPTS）
 3. 上下文/工具预算（MODE_CONFIG / NATIVE_CONF）
 4. 运行时执行策略（TIME_LIMIT / MAX_AGENT_STEPS / SENSITIVE_KEYS）
+5. 统一解析入口 resolve_config()（env > profile > 部署文件 > 内核默认）
 """
 import os
-
 
 # ==========================================
 # 1. 模式选择
@@ -109,6 +109,8 @@ NATIVE_CONF = MODE_CONFIG[CURRENT_MODE]
 
 # 默认模型名（环境变量 AGENT_MODEL；空则按模型注册表第一个）
 DEFAULT_MODEL = os.environ.get("AGENT_MODEL", "").strip() or None
+
+
 # ==========================================
 # 4. 运行时执行策略
 # ==========================================
@@ -128,3 +130,94 @@ SENSITIVE_KEYS = tuple(
 
 # call_api 是否关闭 SSL 证书校验（默认关闭校验，仅调试自签名时开）
 ALLOW_INSECURE_SSL = os.environ.get("AGENT_INSECURE_SSL", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# ==========================================
+# 5. 统一配置解析入口
+# ==========================================
+
+def _env_int(name: str, default: int | None = None) -> int | None:
+    raw = os.environ.get(name, "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+
+def _current_profile() -> dict:
+    """读当前 profile；服务缺失/异常时返回空 dict。"""
+    try:
+        from core.registry import get
+        return get("system.profile").current() or {}
+    except Exception:
+        return {}
+
+
+def resolve_config() -> dict:
+    """
+    唯一配置解析入口。每次调用现算（动态），优先级：
+        env（显式运维覆盖） > profile（场景切换） > 部署文件 > 内核默认
+
+    返回扁平 dict，字段名统一。消费者只应通过 core.config.get_config() 读它。
+
+    字段说明：
+      内核预算：history_token_budget / inject_memory_index / index_max_chars /
+                max_tools_per_turn / tool_output_limit / recursion_limit / prompt_limit
+      profile 接点：model / path_mode / allowed_tools / blocked_tools /
+                    system_prompt_extra / soft_limit / hard_limit
+      env 覆盖：max_agent_steps / time_limit / soft_limit / hard_limit /
+                 keep_recent_rounds / model / is_cloud
+      压缩：soft_limit / hard_limit（None 时由 context_compressor 按模型 window 兜底）
+            keep_recent_rounds
+    """
+    base = dict(NATIVE_CONF)  # 已是 cloud/local 选定的默认（进程启动时定）
+
+    # ---- profile 叠加层 ----
+    prof = _current_profile()
+    if prof.get("model"):
+        base["model"] = prof["model"]
+    if prof.get("path_mode"):
+        base["path_mode"] = prof["path_mode"]
+    # allowed_tools / blocked_tools：None 表示不限制，保留 profile 语义
+    base["allowed_tools"] = prof.get("allowed_tools")
+    base["blocked_tools"] = prof.get("blocked_tools") or []
+    base["system_prompt_extra"] = (prof.get("system_prompt_extra") or "").strip()
+    # 压缩预算：profile.history_token_budget 覆盖 soft，hard = 1.5×
+    if prof.get("history_token_budget"):
+        soft = int(prof["history_token_budget"])
+        base["soft_limit"] = soft
+        base["hard_limit"] = int(soft * 1.5)
+
+    # ---- env 覆盖层（最高优先级）----
+    if DEFAULT_MODEL:
+        base["model"] = DEFAULT_MODEL
+    if _env_int("AGENT_MAX_STEPS") is not None:
+        base["max_agent_steps"] = _env_int("AGENT_MAX_STEPS")
+    if _env_int("AGENT_TIME_LIMIT") is not None:
+        base["time_limit"] = _env_int("AGENT_TIME_LIMIT")
+    if _env_int("AGENT_COMPRESS_SOFT_LIMIT") is not None:
+        base["soft_limit"] = _env_int("AGENT_COMPRESS_SOFT_LIMIT")
+    if _env_int("AGENT_COMPRESS_HARD_LIMIT") is not None:
+        base["hard_limit"] = _env_int("AGENT_COMPRESS_HARD_LIMIT")
+    if _env_int("AGENT_COMPRESS_KEEP_ROUNDS") is not None:
+        base["keep_recent_rounds"] = _env_int("AGENT_COMPRESS_KEEP_ROUNDS")
+    base["is_cloud"] = IS_CLOUD
+    base["allow_insecure_ssl"] = ALLOW_INSECURE_SSL
+
+    # ---- 字段补齐 / 兜底 ----
+    base.pop("system_prompt", None)          # 大文本不走 config（prompt_provider 直接读 NATIVE_CONF）
+    base.setdefault("max_agent_steps", MAX_AGENT_STEPS)
+    base.setdefault("soft_limit", None)      # 交给 context_compressor 按模型 window 兜底
+    base.setdefault("hard_limit", None)
+    if base.get("hard_limit") is not None:
+        base["hard_limit"] = max(base["hard_limit"], 1500)
+    base.setdefault("keep_recent_rounds", 3)
+    base.setdefault("model", None)
+    base.setdefault("path_mode", None)
+    return base

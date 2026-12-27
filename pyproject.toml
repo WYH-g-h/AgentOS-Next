@@ -1,0 +1,71 @@
+# pyproject.toml
+[project]
+name = "agentos-next"
+version = "0.1.0"
+description = "极简微内核个人 AI Agent 操作系统"
+requires-python = ">=3.12"
+
+# ---------------- ruff ----------------
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+exclude = [
+    ".venv",
+    "workspace",
+    "assets",
+    "UI",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "W",    # pycodestyle warnings
+    "I",    # isort
+    "UP",   # pyupgrade
+    "B",    # flake8-bugbear
+]
+ignore = [
+    "E501",  # line too long（line-length 已设 120）
+    "E731",  # lambda assignment
+    "B008",  # function call in default arg（FastAPI Depends 常见）
+    "B904",  # raise without from
+    "UP007", # 允许 X | Y（py312 写法）
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E402", "F401"]
+"core/graph.py" = ["B023"]
+"entrypoints/**" = ["E402"]
+
+# ---------------- mypy ----------------
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_unused_ignores = false
+warn_return_any = false
+files = ["core"]
+
+[[tool.mypy.overrides]]
+module = [
+    "langchain_core.*",
+    "langgraph.*",
+    "langchain_openai.*",
+    "langchain_ollama.*",
+    "langchain_mcp_adapters.*",
+    "tiktoken.*",
+    "streamlit.*",
+    "fastapi.*",
+    "sse_starlette.*",
+]
+ignore_missing_imports = true
+
+# ---------------- pytest ----------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-q"
+markers = [
+    "slow: 慢测试（如启动 MCP 子进程）",
+]

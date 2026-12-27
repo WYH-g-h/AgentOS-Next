@@ -1,9 +1,8 @@
 # extensions/native/llm/llm_provider.py
 import os
+
 from core.logger import log
-from core.registry import get
 from extensions.native.system.llm_models import MODELS
-from extensions.native.system.config import DEFAULT_MODEL
 
 
 class LLMProvider:
@@ -15,14 +14,10 @@ class LLMProvider:
     def _resolve_name(self, name=None):
         if name:
             return name
-        if DEFAULT_MODEL:
-            return DEFAULT_MODEL  # 环境变量优先
-        try:
-            prof = get("system.profile").current()
-            if prof.get("model"):
-                return prof["model"]
-        except Exception:
-            pass
+        from core.config import get_config
+        cfg_model = get_config().get("model")
+        if cfg_model:
+            return cfg_model
         return next(iter(MODELS.keys()), "deepseek-chat")
 
     def get(self, name: str | None = None):
@@ -73,3 +68,20 @@ class LLMProvider:
             return self._resolve_name(None)
         except Exception:
             return None
+
+    def extract_reasoning(self, msg) -> str | None:
+        """
+        从 AIMessage 提取推理过程（reasoning_content）。
+        默认读 additional_kwargs / response_metadata 的 reasoning_content
+        （deepseek-reasoner 约定）。其他 provider 可覆写。
+        """
+        try:
+            ak = getattr(msg, "additional_kwargs", {}) or {}
+            if ak.get("reasoning_content"):
+                return str(ak["reasoning_content"])
+            rm = getattr(msg, "response_metadata", {}) or {}
+            if rm.get("reasoning_content"):
+                return str(rm["reasoning_content"])
+        except Exception:
+            pass
+        return None

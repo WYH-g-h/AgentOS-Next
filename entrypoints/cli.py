@@ -6,20 +6,20 @@
   python entrypoints/cli.py "你好"               # 一次性对话
   python entrypoints/cli.py --session <id> "..." # 指定会话
 """
-import sys
 import os
+import sys
 
 # 把项目根加入 sys.path（python entrypoints/cli.py 时 sys.path[0] 是 entrypoints/）
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-import asyncio
 import argparse
+import asyncio
 import atexit
 
-from core.bootstrap import bootstrap
 from core import events as ev
+from core.bootstrap import bootstrap
 from entrypoints.packages import ALL as PACKAGES
 
 _loop = asyncio.new_event_loop()

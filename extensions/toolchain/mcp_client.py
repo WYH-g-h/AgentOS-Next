@@ -1,15 +1,15 @@
 # extensions/toolchain/mcp.client.py
-import subprocess
-import os
-import json
-import sys
 import atexit
-import threading
 import concurrent.futures
+import json
+import os
+import subprocess
+import sys
+import threading
 
 from core.logger import log
+from extensions.native.system.config import TIME_LIMIT
 from extensions.native.system.paths import PathService
-from extensions.native.system.config import TIME_LIMIT, SENSITIVE_KEYS
 
 
 class MCPClient:
@@ -45,11 +45,30 @@ class MCPClient:
         except Exception:
             pass
 
+    # 子进程环境变量白名单：只透传这些（其余全部丢弃，防密钥泄露）
+    _ENV_ALLOW_PREFIXES = ("AGENT_",)
+    _ENV_ALLOW_EXACT = {
+        "PATH", "PYTHONPATH", "PYTHONIOENCODING", "PYTHONUTF8",
+        "HOME", "USERPROFILE", "USER", "USERNAME",
+        "TEMP", "TMP", "TMPDIR",
+        "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+        "LANG", "LC_ALL", "LC_CTYPE",
+    }
+
     def _build_env(self) -> dict:
-        env = os.environ.copy()
-        # 脱敏：子进程不该拿到这些
-        for key in SENSITIVE_KEYS:
-            env.pop(key, None)
+        """
+        构造子进程环境：白名单保留 + 强制注入 AGENT_* 路径。
+        所有 *_API_KEY / *_TOKEN / *_SECRET 等一律不透传（白名单机制天然排除）。
+        """
+        src = os.environ
+        env = {}
+        for key, val in src.items():
+            if key in self._ENV_ALLOW_EXACT:
+                env[key] = val
+            elif any(key.startswith(p) for p in self._ENV_ALLOW_PREFIXES):
+                # AGENT_* 类（AGENT_BASE_DIR 等由下面强制覆盖）
+                env[key] = val
+
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONPATH"] = self.base_dir + os.pathsep + env.get("PYTHONPATH", "")
         # 让子进程的 PathService() 无参构造能复现同一套路径
@@ -98,7 +117,7 @@ class MCPClient:
                         return json.loads(response_str)
                     except json.JSONDecodeError:
                         log.warning(f"[警告] 拦截到非 JSON 输出: {response_str.strip()}")
-                        return {"status": "error", "result": f"MCP Server 输出格式错误。请检查是否误用了 print。"}
+                        return {"status": "error", "result": "MCP Server 输出格式错误。请检查是否误用了 print。"}
                 except Exception as e:
                     return {"status": "error", "result": f"MCP通信异常: {str(e)}"}
 

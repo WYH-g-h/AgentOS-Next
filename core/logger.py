@@ -1,6 +1,7 @@
 import logging
 import sys
 
+
 def setup_logger(name="AgentOS"):
     logger = logging.getLogger(name)
     # 防止重复添加 handler

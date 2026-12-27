@@ -1,12 +1,14 @@
 # extensions/native/memory/memory_store.py
 import os
 import uuid
-from langchain_core.messages import HumanMessage, AIMessage, ToolMessage, SystemMessage
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
 from core.config import get_config
-from core.registry import get
 from core.definitions.memory_store import MemoryStoreProtocol
-from extensions.native.memory.runtime_db import RuntimeDB
 from core.definitions.paths import PathServiceProtocol
+from core.registry import get
+from extensions.native.memory.runtime_db import RuntimeDB
 
 
 def _content_str(c) -> str:

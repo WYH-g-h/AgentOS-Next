@@ -1,24 +1,23 @@
 # entrypoints/api_server.py
-import sys
 import os
+import sys
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 from contextlib import asynccontextmanager
-from typing import Optional
+
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
-
 from sse_starlette.sse import EventSourceResponse
 
-from core.bootstrap import bootstrap
 from core import events as ev
+from core.bootstrap import bootstrap
 from core.registry import get
-from langchain_core.messages import HumanMessage
 from entrypoints.packages import ALL as PACKAGES
 
 _rt = None
@@ -49,7 +48,7 @@ app.add_middleware(
 class ChatRequest(BaseModel):
     session_id: str
     query: str
-    images: Optional[list[str]] = None
+    images: list[str] | None = None
 
 
 class ChatResponse(BaseModel):
@@ -58,7 +57,7 @@ class ChatResponse(BaseModel):
 
 
 class CreateSessionRequest(BaseModel):
-    name: Optional[str] = "新对话"
+    name: str | None = "新对话"
 
 
 class RenameSessionRequest(BaseModel):

@@ -8,8 +8,8 @@
   - finish_task                                 任务闭环（生命周期）
   - get_current_date                            获取当前日期（日志命名用）
 """
-import os
 import datetime
+import os
 
 from core.registry import tool
 from extensions.native.system.paths import PathService
@@ -63,7 +63,7 @@ def fs_read(filepath: str) -> str:
     if not target_path or not os.path.exists(target_path):
         raise FileNotFoundError(f"文件不存在或访问越界: {filepath}")
     try:
-        with open(target_path, 'r', encoding='utf-8') as f:
+        with open(target_path, encoding='utf-8') as f:
             return f.read()
     except UnicodeDecodeError:
         size = os.path.getsize(target_path)

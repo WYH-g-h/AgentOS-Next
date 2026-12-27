@@ -5,9 +5,9 @@
   - 补注册内核默认服务（graph.builder / context.packer，仅缺失时）
   - 构造 Runtime（保留 engine/memory_store/paths/workspace 兼容旧入口）
 """
-from core.logger import log
-from core.registry import get, scan_and_load, _SERVICES
 from core.definitions import keys
+from core.logger import log
+from core.registry import _SERVICES, get, scan_and_load
 
 
 class Runtime:

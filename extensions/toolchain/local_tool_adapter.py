@@ -1,11 +1,10 @@
 # extensions/toolchain/local_tool_adapter.py
-from pydantic import create_model
 from langchain_core.tools import StructuredTool
-import typing
+from pydantic import create_model
 
+from core.definitions.mcp_client import MCPClientProtocol
 from core.logger import log
 from core.registry import get
-from core.definitions.mcp_client import MCPClientProtocol
 
 _custom_tools_cache = None
 
@@ -65,7 +64,7 @@ def get_custom_tools():
             else:
                 server_default = p_info.get("default", None)
                 if server_default is None:
-                    fields[p_name] = (typing.Optional[py_type], None)
+                    fields[p_name] = (py_type | None, None)
                 else:
                     fields[p_name] = (py_type, server_default)
 

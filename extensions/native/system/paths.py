@@ -2,7 +2,6 @@
 import os
 import sys
 
-
 _ANCHORS = ("requirements.txt", "README.md", ".git", "streamlit_app.py")
 
 

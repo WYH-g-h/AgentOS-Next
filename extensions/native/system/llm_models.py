@@ -7,8 +7,9 @@
   base_url / api_key_env / temperature / max_tokens（openai_compat）
   num_ctx（ollama）
 """
-import os
 import json
+import os
+
 from extensions.native.system.paths import PathService
 
 DEFAULT_MODELS = {
@@ -63,7 +64,7 @@ def load_models() -> dict:
         base = PathService().base_dir
         path = os.path.join(base, "config", "models.json")
         if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 extra = json.load(f)
             if isinstance(extra, dict):
                 models.update(extra)

@@ -1,19 +1,19 @@
-# core/native/graph.py
-import time
+# core/graph.py
 import asyncio
-import urllib.parse
+import time
 from typing import Annotated, TypedDict
-from langgraph.graph import StateGraph, START, END
-from langgraph.graph.message import add_messages
+
 from langchain_core.messages import ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
 
-from core.registry import get, trigger_hook, Events
-from core.logger import log
-from core.definitions import keys
 from core.config import get_config
+from core.definitions import keys
 from core.definitions.llm_provider import LLMProviderProtocol
 from core.definitions.tool_provider import ToolProviderProtocol
+from core.logger import log
+from core.registry import Events, get, trigger_hook
 
 
 class AgentState(TypedDict):
@@ -24,7 +24,7 @@ class AgentState(TypedDict):
 
 
 async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
-    last_exc = None
+    last_exc: BaseException | None = None
     for attempt in range(max_retries):
         try:
             return await llm.ainvoke(messages)
@@ -43,30 +43,18 @@ async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
                 f"{wait}s 后重试（{attempt + 1}/{max_retries - 1}）"
             )
             await asyncio.sleep(wait)
-    raise last_exc
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("_ainvoke_with_retry: 重试耗尽但无异常记录")
 
 
-def _structural_sig(tool_name: str, args: dict) -> str:
-    import hashlib, json as _json
+def _default_repeat_signature(tool_name: str, args: dict) -> str:
+    """内核默认回退：全参数 md5。扩展可通过 ToolProvider.repeat_signature 覆盖。"""
+    import hashlib as _hl
+    import json as _json
     try:
-        if tool_name == "call_api":
-            url = args.get("url", "") or ""
-            method = (args.get("method") or "GET").upper()
-            parsed = urllib.parse.urlparse(url)
-            host = (parsed.hostname or "").lower()
-            path = parsed.path or ""
-            return f"call_api::{method}::{host}{path}"
-        if tool_name in ("fs_read", "fs_write", "fs_append", "fs_list"):
-            p = args.get("filepath") or args.get("dir_path") or ""
-            return f"{tool_name}::{p}"
-        if tool_name == "run_shell":
-            cmd = (args.get("command") or "").strip().split()
-            return f"run_shell::{cmd[0].lower() if cmd else ''}"
-        if tool_name == "python_execute":
-            code = (args.get("code") or "")[:200]
-            return f"python_execute::{hashlib.md5(code.encode('utf-8')).hexdigest()[:12]}"
-        sig_str = _json.dumps(args, ensure_ascii=False, sort_keys=True)
-        return f"{tool_name}::{hashlib.md5(sig_str.encode('utf-8')).hexdigest()[:12]}"
+        _s = _json.dumps(args, ensure_ascii=False, sort_keys=True)
+        return f"{tool_name}::{_hl.md5(_s.encode('utf-8')).hexdigest()[:12]}"
     except Exception:
         return f"{tool_name}::{str(args)[:80]}"
 
@@ -112,10 +100,14 @@ def build_react_graph():
         last_msg = state["messages"][-1]
 
         tool_map = {}
+        repeat_sig = None
+        is_terminal = None
         try:
             tool_provider = get(keys.TOOL_PROVIDER, expect=ToolProviderProtocol)
             active_tools = tool_provider.get_tools_cached()
             tool_map = {t.name: t for t in active_tools}
+            repeat_sig = getattr(tool_provider, "repeat_signature", None)
+            is_terminal = getattr(tool_provider, "is_terminal_tool", None)
         except Exception:
             tool_map = {}
 
@@ -134,10 +126,17 @@ def build_react_graph():
             tool_id = tool_call["id"]
             args = tool_call["args"]
 
+            _terminal = (
+                is_terminal(tool_name) if callable(is_terminal) else (tool_name == "finish_task")
+            ) if tool_name else False
+
             if not tool_name or not str(tool_name).strip():
                 return ToolMessage(content="⚠️ 工具名为空，请重新选择要调用的工具。", tool_call_id=tool_id), False, None
 
-            sig = _structural_sig(tool_name, args)
+            if callable(repeat_sig):
+                sig = repeat_sig(tool_name, args)
+            else:
+                sig = _default_repeat_signature(tool_name, args)
 
             tail = prev_calls[-(REPEAT_THRESHOLD - 1):]
             if len(tail) == REPEAT_THRESHOLD - 1 and all(x == sig for x in tail):
@@ -156,7 +155,7 @@ def build_react_graph():
             )
             if intercept_result:
                 log.warning(f"  -> 🛡️ [钩子拦截] {tool_name}: {intercept_result}")
-                return ToolMessage(content=str(intercept_result), tool_call_id=tool_id), (tool_name == "finish_task"), sig
+                return ToolMessage(content=str(intercept_result), tool_call_id=tool_id), _terminal, sig
 
             if tool_name in tool_map:
                 tool = tool_map[tool_name]
@@ -175,9 +174,9 @@ def build_react_graph():
 
                 duration = time.time() - t0
                 log.info(f"  -> ⏱️ {tool_name} 执行耗时 {duration:.2f}s")
-                return ToolMessage(content=formatted_result, tool_call_id=tool_id), (tool_name == "finish_task"), sig
+                return ToolMessage(content=formatted_result, tool_call_id=tool_id), _terminal, sig
             else:
-                return ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id), (tool_name == "finish_task"), sig
+                return ToolMessage(content=f"找不到工具: {tool_name}", tool_call_id=tool_id), _terminal, sig
 
         results = await asyncio.gather(*[_run_one(tc) for tc in actual_tool_calls])
         outputs = [msg for msg, _, _ in results]

@@ -9,18 +9,18 @@
   - python_execute   执行 Python 代码（AST 沙箱 + 运行时 open/sqlite 包装）
   - call_api         调用 RESTful API（域名白名单 + 方法策略 + SSL 校验）
 """
-import os
-import sys
 import json
+import os
 import ssl
 import subprocess
-import urllib.request
-import urllib.parse
+import sys
 import urllib.error
+import urllib.parse
+import urllib.request
 
 from core.registry import tool
+from extensions.native.system.config import ALLOW_INSECURE_SSL, TIME_LIMIT
 from extensions.native.system.paths import PathService
-from extensions.native.system.config import TIME_LIMIT, ALLOW_INSECURE_SSL
 
 _paths = PathService()
 WORKSPACE_DIR = _paths.workspace_dir
@@ -80,7 +80,15 @@ def run_shell(command: str, is_background: bool = False) -> str:
     # HTML 打开逻辑
     if command.lower().startswith("start ") and (".html" in command or ".htm" in command):
         file_path = command[6:].replace('"', '').strip()
-        target_abs = os.path.join(safe_cwd, file_path)
+        # 防路径穿越：必须落在 workspace 内（对齐沙箱语义）
+        base = os.path.abspath(safe_cwd)
+        target_abs = os.path.abspath(os.path.join(base, file_path))
+        try:
+            inside = os.path.commonpath([base, target_abs]) == base
+        except ValueError:
+            inside = False
+        if not inside:
+            raise PermissionError(f"禁止打开工作区以外的文件: {file_path}")
         if os.path.exists(target_abs):
             webbrowser.open(f"file:///{target_abs}")
             return "已在默认浏览器中打开网页。"

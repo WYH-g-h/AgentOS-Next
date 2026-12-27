@@ -1,11 +1,13 @@
 # extensions/native/memory/workspace
-import os
 import json
+import os
 import shutil
+
 import yaml
-from extensions.native.system.paths import PathService
-from core.logger import log
+
 from core.definitions.workspace import WorkspaceProtocol
+from core.logger import log
+from extensions.native.system.paths import PathService
 
 
 class LocalFileWorkspace(WorkspaceProtocol):
@@ -27,7 +29,7 @@ class LocalFileWorkspace(WorkspaceProtocol):
         """读取全局记忆索引"""
         index_path = os.path.join(self.memory_dir, "index.md")
         if os.path.exists(index_path):
-            with open(index_path, 'r', encoding='utf-8') as f:
+            with open(index_path, encoding='utf-8') as f:
                 return f.read()
         return ""
 
@@ -61,7 +63,7 @@ class LocalFileWorkspace(WorkspaceProtocol):
         for folder in os.listdir(skills_root):
             skill_md = os.path.join(skills_root, folder, 'SKILL.md')
             if os.path.exists(skill_md):
-                with open(skill_md, 'r', encoding='utf-8') as f:
+                with open(skill_md, encoding='utf-8') as f:
                     content = f.read()
                     if content.startswith("---"):
                         parts = content.split("---", 2)

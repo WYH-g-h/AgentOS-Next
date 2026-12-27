@@ -6,10 +6,10 @@
 import json
 import urllib.parse
 
-from core.registry import hook, get, Events
-from core.logger import log
-from core.definitions.sandbox import SandboxProtocol
 from core.definitions.env_provider import EnvProviderProtocol
+from core.definitions.sandbox import SandboxProtocol
+from core.logger import log
+from core.registry import Events, get, hook
 
 
 @hook(Events.BEFORE_TOOL, hook_id="native_sandbox")

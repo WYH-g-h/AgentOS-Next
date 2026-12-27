@@ -1,13 +1,14 @@
 # extensions/native/sandbox/sandbox.py
-import re
+import ast
 import json
 import os
-import ast
+import re
 import urllib.parse
-from core.definitions.sandbox import SandboxProtocol
+
 from core.definitions.paths import PathServiceProtocol
-from core.registry import get
+from core.definitions.sandbox import SandboxProtocol
 from core.logger import log
+from core.registry import get
 
 # 🌟 核心黑名单
 DANGEROUS_PATTERNS = [
@@ -152,6 +153,7 @@ def _build_open_guard(workspace_dir: str, extra_paths: list, path_mode: str) -> 
         "    m = 'write' if any(c in str(mode) for c in 'wax+') else 'read'\n"
         "    _check_path(file, m)\n"
         "    return _real_open(file, mode, *a, **k)\n"
+        "_safe_open._agent_guarded = True\n"
         "_b.open = _safe_open\n"
         "try:\n"
         "    import sqlite3 as _sq\n"
@@ -192,7 +194,7 @@ class LocalSandbox(SandboxProtocol):
             mtime = os.path.getmtime(self._policy_path)
             if mtime == self._policy_mtime:
                 return
-            with open(self._policy_path, "r", encoding="utf-8") as f:
+            with open(self._policy_path, encoding="utf-8") as f:
                 data = json.load(f) or {}
             self._extra_commands = [str(c).strip().lower() for c in (data.get("extra_allowed_commands") or []) if str(c).strip()]
             self._extra_domains = [str(d).strip().lower() for d in (data.get("extra_allowed_domains") or []) if str(d).strip()]
@@ -218,7 +220,7 @@ class LocalSandbox(SandboxProtocol):
             mtime = os.path.getmtime(self._permissions_path)
             if mtime == self._permissions_mtime:
                 return
-            with open(self._permissions_path, "r", encoding="utf-8") as f:
+            with open(self._permissions_path, encoding="utf-8") as f:
                 data = json.load(f) or {}
             self._path_mode = data.get("path_mode", "workspace")
             self._extra_paths = data.get("extra_allowed_paths") or []
@@ -248,14 +250,52 @@ class LocalSandbox(SandboxProtocol):
         return os.path.abspath(p).replace("\\", "/").rstrip("/")
 
     def _effective_path_mode(self) -> str:
-        try:
-            prof = get("system.profile").current()
-            pm = prof.get("path_mode")
-            if pm:
-                return pm
-        except Exception:
-            pass
+        from core.config import get_config
+        pm = get_config().get("path_mode")
+        if pm:
+            return pm
         return self._path_mode
+
+    def _check_ssrf(self, domain: str) -> str | None:
+        """
+        内网/本地 SSRF 防护：字符串快速路径 + DNS 解析后 IP 判定。
+        :return: None 放行；字符串为拦截原因。
+        """
+        import ipaddress
+        import socket
+
+        low = domain.lower()
+        # 快速路径：常见本地/内网主机名
+        if (low in ("localhost",) or low.endswith(".localhost")
+                or "127.0.0.1" in low or low == "0.0.0.0"
+                or low.startswith("192.168.") or low.startswith("10.")):
+            return "禁止访问内网或本地 API。"
+
+        # 若 hostname 本身就是 IP 字面量（含 IPv6）
+        try:
+            ip = ipaddress.ip_address(low.strip("[]"))
+            if (ip.is_private or ip.is_loopback or ip.is_link_local
+                    or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+                return "禁止访问内网或本地 API。"
+            return None
+        except ValueError:
+            pass  # 不是 IP 字面量，继续 DNS 解析
+
+        # DNS 解析后检查所有解析结果（防 rebinding / 内网域名）
+        try:
+            infos = socket.getaddrinfo(domain, None)
+        except Exception:
+            return None  # 解析失败不在此拦截（后续请求会自然失败）
+        for info in infos:
+            try:
+                addr = info[4][0]
+                ip = ipaddress.ip_address(addr)
+                if (ip.is_private or ip.is_loopback or ip.is_link_local
+                        or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+                    return f"域名 {domain} 解析到内网/保留地址 {addr}，拒绝访问。"
+            except Exception:
+                continue
+        return None
 
     def check_path(self, path: str, mode: str = "read") -> str | None:
         self._load_permissions()
@@ -415,8 +455,11 @@ class LocalSandbox(SandboxProtocol):
                     f"检测到高危代码（{reason}），拒绝执行。"
                     f"请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
                 )
-            if _OPEN_GUARD_MARKER not in code:
-                args["code"] = _build_open_guard(self._workspace_dir, self._extra_paths, self._path_mode) + "\n" + code
+            # 无条件注入运行时 guard（不再信任 code 里的 marker——模型可伪造 marker 跳过注入）
+            # guard 内部有 _agent_guarded 幂等标记，重复注入无害
+            args["code"] = _build_open_guard(
+                self._workspace_dir, self._extra_paths, self._effective_path_mode()
+            ) + "\n" + code
 
         # ================= 3. call_api =================
         elif tool_name == "call_api":
@@ -427,8 +470,9 @@ class LocalSandbox(SandboxProtocol):
 
             if not domain:
                 return "非法的 API URL。"
-            if "localhost" in domain or "127.0.0.1" in domain or domain.startswith("192.168.") or domain.startswith("10."):
-                return "禁止访问内网或本地 API。"
+            reason = self._check_ssrf(domain)
+            if reason:
+                return reason
             if domain not in self._allowed_domains():
                 return (
                     f"域名 {domain} 不在 API 白名单中。"

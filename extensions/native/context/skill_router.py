@@ -5,11 +5,12 @@
 运行时技能（memory/agent/skills/）不进 system prompt，靠模型按需 fs_read。
 """
 import os
+
 import yaml
 
-from extensions.native.system.config import PROMPTS
 from core.definitions.skill_router import SkillRouterProtocol
 from core.logger import log
+from extensions.native.system.config import PROMPTS
 
 
 class SkillRouter(SkillRouterProtocol):
@@ -32,7 +33,7 @@ class SkillRouter(SkillRouterProtocol):
             if not os.path.exists(skill_md):
                 continue
             try:
-                with open(skill_md, "r", encoding="utf-8") as f:
+                with open(skill_md, encoding="utf-8") as f:
                     content = f.read()
                 if content.startswith("---"):
                     parts = content.split("---", 2)

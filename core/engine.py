@@ -1,11 +1,13 @@
 # core/engine.py
-from langchain_core.messages import HumanMessage, AIMessage
 import time
-from core.registry import get
-from core.definitions import keys
-from core.config import get_config as _get_cfg
-from core.logger import log
+
+from langchain_core.messages import AIMessage, HumanMessage
+
 from core import events as ev
+from core.config import get_config as _get_cfg
+from core.definitions import keys
+from core.logger import log
+from core.registry import get
 
 
 def _text_of(content) -> str:
@@ -18,6 +20,34 @@ def _text_of(content) -> str:
         )
     return str(content or "")
 
+
+def _extract_reasoning(msg) -> str | None:
+    """
+    提取 AIMessage 的推理过程。
+    优先 llm_provider.extract_reasoning（扩展可覆写）；
+    缺失/异常/返回空时回退内核默认（deepseek-reasoner 字段约定）。
+    """
+    try:
+        llm_provider = get(keys.LLM_PROVIDER)
+        extract = getattr(llm_provider, "extract_reasoning", None)
+        if callable(extract):
+            rc = extract(msg)
+            if rc:
+                return str(rc)
+    except Exception:
+        pass
+    try:
+        ak = getattr(msg, "additional_kwargs", {}) or {}
+        if ak.get("reasoning_content"):
+            return str(ak["reasoning_content"])
+        rm = getattr(msg, "response_metadata", {}) or {}
+        if rm.get("reasoning_content"):
+            return str(rm["reasoning_content"])
+    except Exception:
+        pass
+    return None
+
+
 def _parse_event(event: dict) -> list[dict]:
     """把 graph.astream 的一个 update event 解析成统一条目列表（stream_trace / _execute 共用）。"""
     out = []
@@ -28,11 +58,8 @@ def _parse_event(event: dict) -> list[dict]:
         timestamp = time.strftime("%H:%M:%S", time.localtime())
 
         if node_name == "agent" and isinstance(msg, AIMessage):
-            # reasoning_content（deepseek-reasoner）
-            rc = (
-                    (getattr(msg, "additional_kwargs", {}) or {}).get("reasoning_content")
-                    or (getattr(msg, "response_metadata", {}) or {}).get("reasoning_content")
-            )
+            # reasoning 提取：优先 llm_provider.extract_reasoning，缺失时回退内核默认
+            rc = _extract_reasoning(msg)
             if rc:
                 rc_s = str(rc)[:2000]
                 out.append({
@@ -84,6 +111,7 @@ def _parse_event(event: dict) -> list[dict]:
             })
     return out
 
+
 class AgentEngine:
     """无实例状态：不持有 graph/memory_store，每次现 get + 降级。"""
 
@@ -131,7 +159,7 @@ class AgentEngine:
     def _build_human_content(user_input: str, images: list[str] | None = None):
         if not images:
             return user_input
-        blocks = []
+        blocks: list[dict] = []
         if user_input:
             blocks.append({"type": "text", "text": user_input})
         for img in images:
@@ -187,7 +215,7 @@ class AgentEngine:
 
         finally:
             if not saved:
-                all_messages = []
+                all_messages: list = []
                 try:
                     current_state = graph.get_state(config)
                     all_messages = current_state.values.get("messages", []) or []

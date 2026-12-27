@@ -1,9 +1,10 @@
 # extensions/native/context/prompt_provider.py
 import hashlib
-from extensions.native.system.config import NATIVE_CONF
-from core.registry import get
+
 from core.definitions import keys
 from core.definitions.prompt_provider import PromptProviderProtocol
+from core.registry import get
+from extensions.native.system.config import NATIVE_CONF
 
 
 class PromptProvider(PromptProviderProtocol):
@@ -29,9 +30,10 @@ class PromptProvider(PromptProviderProtocol):
         profile_id = ""
         profile_extra = ""
         try:
+            from core.config import get_config
+            profile_extra = (get_config().get("system_prompt_extra") or "").strip()
             prof = get(keys.PROFILE).current()
             profile_id = prof.get("id") or ""
-            profile_extra = (prof.get("system_prompt_extra") or "").strip()
         except Exception:
             pass
 
