@@ -1,4 +1,3 @@
-```markdown
 # 🤖 AgentOS-Next: 极简微内核个人 AI Agent 操作系统
 
 AgentOS-Next 是一个基于 **LangGraph + MCP (Model Context Protocol) + 多模型路由** 构建的个人 AI Agent 操作系统。
@@ -39,13 +38,21 @@ python entrypoints/cli.py --session <id> "..."    # 指定会话续聊
 ```
 > 也可在项目根执行 `python -m entrypoints.cli ...`；`entrypoints/*.py` 顶部已加 sys.path 引导。
 
+### 方式四：开发 / 测试
+```bash
+pip install -r requirements-dev.txt   # pytest / pytest-asyncio / ruff / mypy
+python -m pytest tests/ -v            # 29 个测试（内核独立 / 配置解析 / 沙箱安全 / 契约语义 / memory 语义）
+python -m ruff check .                # 代码风格检查
+python -m mypy core                   # 类型检查（内核）
+```
+
 ---
 
 ## ✨ 核心特性
 
-1. **独立微内核（`core/`）**：`core/registry.py` 提供 `@service` / `@hook` / `@tool` 装饰器 + `scan_and_load` 扫描；依赖注入、懒加载单例、幂等扫描；全局状态挂 `sys.modules["core._registry_state"]`。内核只放机制 + 契约（`registry`/`events`/`logger`/`config`/`engine`/`graph`/`context`/`bootstrap`/`definitions`），**不 import 任何扩展**；业务模块（`engine`/`graph`/`context`）**无实例状态、互不 import**，只通过 `get(keys.XXX)` 协作。
-2. **契约层 (Definitions)**：`core/definitions/` 定义 `@runtime_checkable` Protocol（`llm_provider`/`sandbox`/`workspace`/`memory_store`/`tokenizer`/`tool_provider`/`mcp_client`/`prompt_provider`/`skill_router`/`env_provider`/`paths`/`context_compressor`/`profile`）+ **服务键常量 `keys.py`**。Consumer 用 `get(key, expect=Protocol)` 运行时校验，Provider 继承对应 Protocol。
-3. **内核无状态 + 扩展降级**：`AgentEngine` 不持 `graph`/`memory_store`，每次 `get()` 现拿；无 `memory.store` 不持久化/不恢复历史；无 `tool.provider` 纯聊天不绑工具；无 `context.packer` 原样 messages；无 `tokenizer` 按字符估；无 `system.prompt_provider` 用内置最小提示。内核默认注册 `graph.builder`/`context.packer`（可被扩展覆盖）。`bootstrap(packages=())` 裸跑可构造 `Runtime`（仅 engine）。
+1. **独立微内核（`core/`）**：`core/registry.py` 提供 `@service` / `@hook` / `@tool` 装饰器 + `scan_and_load` 扫描；依赖注入、懒加载单例、幂等扫描；全局状态挂 `sys.modules["core._registry_state"]`。内核只放机制 + 契约（`registry`/`events`/`logger`/`config`/`engine`/`graph`/`context`/`bootstrap`/`paths_util`/`definitions`），**不 import 任何扩展**（`core/registry.py` 的项目根定位走内核自带的 `core/paths_util.py`）；业务模块（`engine`/`graph`/`context`）**无实例状态、互不 import**，只通过 `get(keys.XXX)` 协作。
+2. **契约层 (Definitions)**：`core/definitions/` 定义 `@runtime_checkable` Protocol（`llm_provider`/`sandbox`/`workspace`/`memory_store`/`tokenizer`/`tool_provider`/`mcp_client`/`prompt_provider`/`skill_router`/`env_provider`/`paths`/`context_compressor`/`profile`）+ **服务键常量 `keys.py`**。Consumer 用 `get(key, expect=Protocol)` 运行时校验，Provider 继承对应 Protocol。契约带**语义 docstring**（如 `MemoryStoreProtocol` 声明 `load_session_history` 返回「只含 user/assistant 最终回答」的对话骨架、`save_session_history` 按预算成对裁剪）。
+3. **内核无状态 + 扩展降级**：`AgentEngine` 不持 `graph`/`memory_store`，每次 `get()` 现拿；无 `memory.store` 不持久化/不恢复历史；无 `tool.provider` 纯聊天不绑工具；无 `context.packer` 原样 messages；无 `tokenizer` 按字符估；无 `system.prompt_provider` 用内置最小提示。内核默认注册 `graph.builder`/`context.packer`（可被扩展覆盖）。`bootstrap(packages=())` 裸跑可构造 `Runtime`（仅 engine），且裸跑后 `sys.modules` 零 `extensions.*`。
 4. **实现插件化（`extensions/`）**：
    - `extensions/native/`：路径/配置/模型注册表/令牌/凭证/LLM/workspace/记忆/运行时 DB/沙箱/提示词/技能路由/压缩器/Profile + `services.py`（`@service` 工厂）+ `hooks.py`（`before_tool` 沙箱/凭证 + `before_llm` 压缩）
    - `extensions/toolchain/`：MCP 通信底座 + 工具提供者（`mcp_client`/`mcp_server`/`mcp_host`/`local_tool_adapter`/`external_tool_loader`/`services.py`）
@@ -53,8 +60,8 @@ python entrypoints/cli.py --session <id> "..."    # 指定会话续聊
    - `extensions/external_plugins/`：外部 MCP 适配钩子（`hooks.py`：`blender_cwd_fix` + `external_tool_path_fix`）
 5. **事件钩子**：`@hook` 挂载 `before_llm`/`after_llm`/`before_tool`/`after_tool`/`on_tool_error`；拦截型（`collect=False`）+ 通知型（`collect=True`）；`before_tool` 支持 `fail_closed=True`。
 6. **统一启动 + 三入口**：`core/bootstrap.py` 的 `bootstrap(packages=())` 做 `scan_and_load(packages)` + 补内核默认服务 + 构造 `Runtime`；入口显式传 `PACKAGES` 决定组合：`entrypoints/streamlit_app.py`、`entrypoints/api_server.py`（FastAPI，`lifespan` bootstrap，`uvicorn` 模块路径 `entrypoints.api_server:app`）、`entrypoints/cli.py`。`paths.py` 预留 `sys.frozen`。
-7. **多模型路由**：`extensions/native/llm_models.py` 注册表（内置 + `config/models.json` 覆盖；含 `context_window`）+ `LLMProvider`（按名构造 `ChatOpenAI`/`ChatOllama`；**每次新建不缓存**，避免 httpx AsyncClient 绑旧 loop；`current_name()` 公开当前模型名）。`AGENT_MODEL` 指定默认；Profile 的 `model` 可覆盖。
-8. **原生 tool 序列 + 闭合校验**：直发原生 `AIMessage(tool_calls)` + `ToolMessage`；`_select_native` 原子块截断 + `_block_is_valid` 闭合校验防 API 400。`save_session_history` 按 `(user, assistant)` 轮次成对裁剪，**只保留最终回答**。
+7. **多模型路由**：`extensions/native/system/llm_models.py` 注册表（内置 + `config/models.json` 覆盖；含 `context_window`）+ `LLMProvider`（按名构造 `ChatOpenAI`/`ChatOllama`；**每次新建不缓存**，避免 httpx AsyncClient 绑旧 loop；`current_name()` 公开当前模型名）。优先级 `AGENT_MODEL` env > Profile `model` > MODELS 首项，由统一配置层 `resolve_config()` 计算。
+8. **原生 tool 序列 + 闭合校验**：直发原生 `AIMessage(tool_calls)` + `ToolMessage`；`_select_native` 原子块截断 + `_block_is_valid` 闭合校验防 API 400。`save_session_history` 按 `(user, assistant)` 轮次成对裁剪，**只保留最终回答**；`save_execution_trace` 保留完整轨迹（含 `tool_calls`/`ToolMessage`），两者语义隔离。
 9. **工具分层**：
    - `extensions/tools_native/meta_tools.py`（元工具）：`run_shell`、`python_execute`、`call_api`
    - `extensions/tools_native/efficiency_tools.py`（提效工具）：`fs_read`/`fs_write`/`fs_append`/`fs_list`、`finish_task`、`get_current_date`
@@ -62,15 +69,15 @@ python entrypoints/cli.py --session <id> "..."    # 指定会话续聊
 10. **沙箱兜底 + 路径权限分级**：
     - `config/permissions.json`（模型不可写）：`path_mode`（`workspace`/`read_ext`/`full`）+ `extra_allowed_paths`（`{path, mode}`）
     - `fs_*`：`confine` 转绝对路径 → `check_path` → 改写 args 传子进程
-    - `run_shell`：命令黑名单 + 白名单 + 子命令 deny + 重定向禁工作区外 + **路径 token（shlex）按命令语义判 read/write 走 `check_path`** + 后台进程清理 + 输出过滤
-    - `python_execute`：AST 检查 + 放行时注入运行时 `open`/`sqlite3.connect` 包装
-    - `call_api`：默认 GET/HEAD/OPTIONS（写方法由 `extra_allowed_methods` 解锁）+ 内网禁令 + 域名白名单 + SSL 校验；`HTTPError`/`URLError` 字符串返回
+    - `run_shell`：命令黑名单 + 白名单 + 子命令 deny + 重定向禁工作区外 + **路径 token（shlex）按命令语义判 read/write 走 `check_path`** + 后台进程清理 + 输出过滤 + `start *.html` 穿越校验
+    - `python_execute`：AST 检查 + **无条件注入**运行时 `open`/`sqlite3.connect` 包装（guard 带 `_agent_guarded` 幂等标记；不信任 code 里的 marker，模型伪造 marker 也无法跳过注入）+ 运行时 guard 用 `_effective_path_mode()`（profile 覆盖后的有效值）
+    - `call_api`：默认 GET/HEAD/OPTIONS（写方法由 `extra_allowed_methods` 解锁）+ **SSRF 防护（DNS 解析后 `ipaddress` 判定私网/回环/链路本地/保留/组播/`0.0.0.0`，含 IPv6 `[::1]` 与云元数据 `169.254.169.254`）** + 域名白名单 + SSL 校验；`HTTPError`/`URLError` 字符串返回
     - `fs_list` 过滤点开头目录；`memory/sandbox_policy.json` 只增不减（模型可写热刷新）
-11. **工具链热刷新 + 重复检测**：`get_tools()` 异步刷新外部插件 + 合并本地；`get_tools_cached()` 供 `tools_node`。`tools_node` 并行调度 + **结构指纹重复检测**（`call_api` 按 method+host+path；`fs_*` 按路径；`run_shell` 按首段；`python_execute` 按 code 前 200 字符 md5；连续 3 次拦截）。
+11. **工具链热刷新 + 重复检测**：`get_tools()` 异步刷新外部插件 + 合并本地；`get_tools_cached()` 供 `tools_node`。`tools_node` 并行调度 + **结构指纹重复检测**（`call_api` 按 method+host+path；`fs_*` 按路径；`run_shell` 按首段；`python_execute` 按 code 前 200 字符 md5；连续 3 次拦截）。**重复检测 / 终止工具（`finish_task`）语义由 `ToolProvider.repeat_signature`/`is_terminal_tool` 契约提供**，内核 `graph.py` 只调契约方法 + 默认回退，不硬编码扩展工具名。
 12. **文件即记忆**：`workspace/memory/` 分区（`user/`、`agent/{skills,lessons,memories}/`、`resources/`、`daily_logs/`）；`index.md` 总索引注入提示。种子技能目录稳定注入（`SkillRouter` 扫 `skills/` frontmatter）；运行时技能不进 system prompt，靠 `skill_prompt` footer 引导按需 `fs_list`/`fs_read`。
-13. **上下文压缩（规则层）**：`context.compressor` + `before_llm` 钩子（改 `state["messages"]` 视图，不动图状态）。分类打标 → 保护区（最近 N 轮 + 最后 K 块）→ 高优先级保留 → 低优先级摘要（不落盘）→ 按原子块激进丢弃。阈值按模型 `context_window` × 0.5 / × 0.75；Profile `history_token_budget` 动态覆盖（`_current_limits()` 每次读，切 profile 立即生效）。
-14. **多 Agent Profile**：`config/profiles.json`；`system.profile` 服务（热加载 + `switch`）。五接点：模型/工具/沙箱 `path_mode`/提示词/压缩预算。
-15. **LLM 重试 + 实时流式**：`_ainvoke_with_retry` 指数退避；`stream_trace` yield `tool_call`/`tool_result`/`text_done`/`meta`/`text`；断开 `finally` 幂等保存。SSE 事件 data 统一 JSON。
+13. **上下文压缩（规则层）**：`context.compressor` + `before_llm` 钩子（改 `state["messages"]` 视图，不动图状态）。分类打标 → 保护区（最近 N 轮 + 最后 K 块）→ 高优先级保留 → 低优先级摘要（不落盘）→ 按原子块激进丢弃。阈值按模型 `context_window` × 0.5 / × 0.75；Profile `history_token_budget` 动态覆盖（`_current_limits()` 每次读 `get_config()`，切 profile 立即生效）。
+14. **多 Agent Profile**：`config/profiles.json`；`system.profile` 服务（热加载 + `switch`）。五接点：模型/工具/沙箱 `path_mode`/提示词/压缩预算，统一由 `resolve_config()` 解析。
+15. **LLM 重试 + 实时流式**：`_ainvoke_with_retry` 指数退避；`stream_trace` yield `tool_call`/`tool_result`/`text_done`/`reasoning`/`meta`/`text`；断开 `finally` 幂等保存。SSE 事件 data 统一 JSON。**reasoning 提取走 `LLMProvider.extract_reasoning` 契约**（默认读 `additional_kwargs`/`response_metadata` 的 `reasoning_content`，换 provider 可覆写），内核 `engine._parse_event` 只调契约 + 默认回退。
 16. **运行时状态 SQLite**：`workspace/.runtime/state.db`（`sessions`/`messages`/`traces` + 统计）；`.runtime` 对模型完全不可见；跨进程续聊靠 `_build_inputs` 恢复注入。
 17. **会话管理**：Streamlit 侧边栏列表带统计、切换/重命名/删除；CLI 懒创建会话。
 18. **身份声明**：系统提示明确通用助手身份；技能是 SOP 不是身份。
@@ -86,16 +93,17 @@ AgentOS-Next/
 │   ├── models.json / permissions.json / profiles.json
 ├── core/                            # 🔩 内核：纯机制 + 契约，无状态、模块间无依赖，不 import 扩展
 │   ├── registry.py / events.py / logger.py
-│   ├── config.py                    # 内核默认配置 + get_config()（优先 system.config）
+│   ├── paths_util.py                # 纯内核路径工具（find_base_dir / is_frozen），不依赖扩展
+│   ├── config.py                    # 内核默认配置 + get_config()（优先 system.config，兼容 callable）
 │   ├── engine.py                    # AgentEngine（无状态，每次 get 服务 + 降级）
-│   ├── graph.py                     # build_react_graph（默认图，可被扩展 override）
+│   ├── graph.py                     # build_react_graph（默认图，工具语义走 ToolProvider 契约）
 │   ├── context.py                   # ContextManager（默认上下文打包，可被 override）
 │   ├── bootstrap.py                 # bootstrap(packages=())：scan + 默认服务 + Runtime(engine)
-│   └── definitions/                 # Protocol 契约 + keys.py（服务键常量）
+│   └── definitions/                 # Protocol 契约（含语义 docstring）+ keys.py（服务键常量）
 ├── extensions/                      # 🧩 扩展：一切具体实现/配置/工具/适配（按作用域分组）
 │   ├── native/                      # 原生基础扩展（按作用域拆 5 子包）
 │   │   ├── __init__.py
-│   │   ├── services.py              # 集中注册（@service，含 system.config）
+│   │   ├── services.py              # 集中注册（@service，含 system.config → resolve_config）
 │   │   ├── hooks.py                 # 生命周期钩子（before_tool 沙箱/凭证 + before_llm 压缩）
 │   │   ├── system/                  # 【系统作用域】基础设施
 │   │   │   ├── __init__.py
@@ -136,7 +144,16 @@ AgentOS-Next/
 │   ├── .runtime/state.db            # SQLite 运行时状态（模型不可见）
 │   ├── memory/                      # 模型可读写记忆区
 │   └── outputs/
-├── Dockerfile / .dockerignore / README.md / requirements.txt
+├── tests/                           # 🧪 测试（pytest：内核独立 / 配置解析 / 沙箱安全 / 契约语义 / memory 语义）
+│   ├── conftest.py
+│   ├── test_kernel_independence.py
+│   ├── test_config_resolution.py
+│   ├── test_sandbox_security.py
+│   ├── test_contract_semantics.py
+│   └── test_memory_store.py
+├── .github/workflows/ci.yml         # CI（ruff + mypy + pytest）
+├── pyproject.toml                   # ruff + mypy + pytest 配置
+├── Dockerfile / .dockerignore / README.md / requirements.txt / requirements-dev.txt
 ```
 
 ---
@@ -144,13 +161,15 @@ AgentOS-Next/
 ## 🧠 架构深度解析
 
 ### 1. 内核 / 扩展 / 入口三层
-* **内核 (`core/`)**：机制 + 契约。`registry`/`events`/`logger`/`definitions` 是基础库；`engine`/`graph`/`context` 业务模块**互不 import**、无实例状态，只 `get(keys.XXX)` 拿服务；`config.get_config()` 优先 `system.config` 服务、缺失用内核默认。
+* **内核 (`core/`)**：机制 + 契约。`registry`/`events`/`logger`/`definitions`/`paths_util` 是基础库；`engine`/`graph`/`context` 业务模块**互不 import**、无实例状态，只 `get(keys.XXX)` 拿服务；`config.get_config()` 优先 `system.config` 服务（callable 则调用现算）、缺失用内核默认。
 * **扩展 (`extensions/`)**：`@service` 注册实现 + `@hook` 挂生命周期。`native`（基础能力）/ `toolchain`（MCP 底座 + ToolProvider）/ `tools_native`（内置工具）/ `external_plugins`（外部适配）。
 * **入口 (`entrypoints/`)**：显式 `PACKAGES` 决定装哪些扩展 → `bootstrap(packages=PACKAGES)`。这就是「组合 harness」：内核裸跑 → +native 可对话 → +toolchain/tools_native 有工具 → +external_plugins 接 Blender 等。
 
 ### 2. 服务与钩子
 * 服务键（`core/definitions/keys.py`）：`system.paths`/`system.workspace`/`system.config`/`system.tokenizer`/`system.env`/`system.sandbox`/`system.prompt_provider`/`system.profile`/`skill.router`/`memory.store`/`llm.provider`/`context.packer`/`context.compressor`/`graph.builder`/`tool.provider`/`tool.external_loader`/`toolchain.client`。
 * 钩子：`before_tool` 拦截（沙箱 + 凭证注入）；`before_llm` 压缩（副作用改 `state["messages"]`）；`after_tool`/`on_tool_error` 通知。
+* **可选语义契约**（内核 `getattr` 探测 + 默认回退）：`ToolProvider.repeat_signature` / `is_terminal_tool`、`LLMProvider.extract_reasoning`。内核 `graph.py`/`engine.py` 不硬编码扩展工具名/provider 字段。
+* **统一配置解析**：`resolve_config()` 单一入口，优先级 `env > profile > 部署文件 > 内核默认`，返回扁平 dict；`system.config` 服务返回 `resolve_config` 函数本身，`get_config()` 每次调用现算（profile 切换立即生效）。
 
 ### 3. 前后端分离
 * `AgentEngine`：`chat` / `stream_trace` / `_parse_event` / `_build_inputs`。
@@ -160,7 +179,7 @@ AgentOS-Next/
 
 ### 4. 上下文与安全
 * 原生 tool 序列 + 原子块截断 + 闭合校验。
-* 沙箱：路径权限分级 + 命令/域名/方法白名单 + AST + 运行时 open/sqlite3 包装 + `.runtime` 隔离。
+* 沙箱：路径权限分级 + 命令/域名/方法白名单 + AST + 运行时 open/sqlite3 包装（无条件注入 + 幂等）+ SSRF DNS 解析 IP 判定 + `.runtime` 隔离。
 * 防死循环：`MAX_AGENT_STEPS` + `recursion_limit` + `tool_output_limit` + 结构指纹重复检测。
 * 压缩：规则层（模型窗口 / Profile 预算触发）。
 * 断线兜底：`finally` 幂等保存。
@@ -180,12 +199,12 @@ AgentOS-Next/
 | 变量 | 说明 |
 |---|---|
 | `DEEPSEEK_API_KEY` | 必填，云端认证 |
-| `USE_CLOUD_MODEL` | `true`（默认）云端；`false` 本地 Ollama |
-| `AGENT_MODEL` | 默认模型名（Profile `model` 可覆盖） |
+| `USE_CLOUD_MODEL` | `true`（默认）云端；`false` 本地 Ollama（进程启动时定 `NATIVE_CONF` 模式） |
+| `AGENT_MODEL` | 默认模型名（优先级 env > Profile `model` > MODELS 首项） |
 | `AGENT_BASE_DIR` / `AGENT_WORKSPACE_DIR` | 项目根 / 工作区路径 |
 | `AGENT_TIME_LIMIT` | 工具/命令超时秒（默认 120） |
 | `AGENT_MAX_STEPS` | Agent 软步数上限（默认 25） |
-| `AGENT_SENSITIVE_KEYS` | 子进程 env 脱敏清单 |
+| `AGENT_SENSITIVE_KEYS` | （历史）子进程 env 脱敏清单；现改为**白名单保留**（只透传 `PATH`/`PYTHONPATH`/`HOME`/`TEMP`/`SYSTEMROOT`/`AGENT_*` 等，所有 `*_API_KEY`/`*_TOKEN`/`*_SECRET` 默认不透传） |
 | `AGENT_INSECURE_SSL` | `call_api` 关 SSL 校验（默认关） |
 | `AGENT_COMPRESS_SOFT_LIMIT` / `HARD_LIMIT` | 覆盖压缩阈值 |
 | `AGENT_COMPRESS_KEEP_ROUNDS` | 压缩保护区保留最近 N 轮（默认 3） |
@@ -267,6 +286,7 @@ python entrypoints/api_server.py
 | `tool_call` | `{"name","args","time","desc"}` |
 | `tool_result` | `{"preview","time","desc"}` |
 | `text_done` | `{"time","desc"}` |
+| `reasoning` | `{"time","content"}` |
 | `meta` | `{"status","traces"}` |
 | `message` | `{"text"}` |
 | `end` | `{"status":"done"}` |
@@ -284,11 +304,20 @@ python entrypoints/api_server.py
 
 ---
 
+## 🧪 测试与质量
+
+- **29 个 pytest 测试**（`tests/`）：内核独立性（静态扫描 core 不 import extensions + 裸跑 + sys.modules 零 extensions）、配置解析优先级（env > profile > 默认、profile 切换即时生效、无 system.config 兜底读 env）、沙箱安全（marker 绕过、变量路径 open 被拦、9 个 SSRF 内网 URL、env 白名单、start 穿越）、契约语义（`repeat_signature`/`is_terminal_tool`/`extract_reasoning`、graph 源码零工具名）、memory 语义（session_history 只留最终回答、execution_trace 保留 tool_calls）。
+- **ruff**：`pyproject.toml` 配置（E/F/W/I/UP/B 规则组），`ruff check .` 零告警。
+- **mypy**：`mypy core` 零错误（内核起步，逐步扩 extensions）。
+- **CI**：`.github/workflows/ci.yml`（push/PR 跑 ruff + mypy + pytest）。
+
+---
+
 ## 🗺️ 下一步演进规划 (Roadmap to V5.0)
 1. **Web 前端**：基于现有 FastAPI 接口（会话/Profile/工具/对话 SSE）做 Vue/React 前端。
 2. **审批流（可选）**：越权路径/操作先写 `approvals` 表，UI/CLI 确认后写入 `permissions.json` 或一次性 token。
 3. **梦境调度器**：独立进程 + 定时反思 `daily_logs` 折叠记忆。
-4. **真持久化 Checkpointer**：`AsyncSqliteSaver`（`requirements.txt` 已预留）恢复工具级图状态。
+4. **真持久化 Checkpointer**：`AsyncSqliteSaver`（`requirements.txt` 已预留 `langgraph-checkpoint-sqlite`）恢复工具级图状态。
 5. **结构化记忆检索**：记忆库文件数 > 100 时引入标签索引。
 6. **多 Agent 协作 / 桌面打包**：消息总线 + 子 Agent；PyInstaller/Nuitka（`paths.py` 已预留 `sys.frozen`）。
 
