@@ -60,16 +60,16 @@ def bootstrap(packages=("plugins",)) -> Runtime:
     try:
         workspace = get(keys.WORKSPACE)
         workspace.init_environment()
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug(f"  -> ⚠️ [Bootstrap] workspace 不可用: {e}")
     try:
         paths = get(keys.PATHS)
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug(f"  -> ⚠️ [Bootstrap] paths 不可用: {e}")
     try:
         memory_store = get(keys.MEMORY_STORE)
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug(f"  -> ⚠️ [Bootstrap] memory_store 不可用: {e}")
 
     rt = Runtime(engine=engine, memory_store=memory_store, paths=paths, workspace=workspace)
     _bootstrapped = rt

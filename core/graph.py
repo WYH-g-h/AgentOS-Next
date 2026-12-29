@@ -69,15 +69,16 @@ def build_react_graph():
         try:
             packer = get(keys.CONTEXT_PACKER)
             safe_messages = packer(state['messages'])
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug(f"  -> ⚠️ [Graph] context.packer 失败，原样 messages: {e}")
 
         # tool.provider 可选（缺失=纯聊天不绑工具）
         active_tools = []
         try:
             tool_provider = get(keys.TOOL_PROVIDER, expect=ToolProviderProtocol)
             active_tools = await tool_provider.get_tools()
-        except Exception:
+        except Exception as e:
+            log.debug(f"  -> ⚠️ [Graph] tool.provider 缺失/失败，纯聊天不绑工具: {e}")
             active_tools = []
 
         llm_provider = get(keys.LLM_PROVIDER, expect=LLMProviderProtocol)

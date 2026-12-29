@@ -26,21 +26,25 @@ Thumbs.db
 # ==========================================
 # Agent 运行时生成数据（重要！）
 # ==========================================
-# 忽略你的聊天记录和轨迹
-workspace/.runtime/
+/workspace
 
-# 忽略动态注册的 MCP 插件表
-workspace/memory/mcp_registry.json
+# ==========================================
+# 工具缓存
+# ==========================================
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
-# 忽略生成的代码、截图、CSV 等产出物
-workspace/outputs/*
-!workspace/outputs/.gitkeep
-
-# 忽略运行日志
+# ==========================================
+# 日志
+# ==========================================
+logs/
 *.log
 
-/workspace/memory/sandbox_policy.json
-/workspace/memory/agent/skills/
-/docs/enterprise-readiness.md
-/workspace/
-/workspace/memory/
+# ==========================================
+# 临时验证文件
+# ==========================================
+_verify_*.py
+_freeze*.txt

@@ -3,6 +3,7 @@
 import os
 
 from core.definitions import keys
+from core.logger import log
 from core.registry import get
 
 DEFAULT_RECURSION_LIMIT = 60
@@ -37,6 +38,6 @@ def get_config() -> dict:
             cfg = cfg()
         if isinstance(cfg, dict):
             return cfg
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug(f"⚠️ [Config] 读 system.config 失败，回退内核默认: {e}")
     return _defaults()

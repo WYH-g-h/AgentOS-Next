@@ -155,7 +155,9 @@ def _current_profile() -> dict:
     try:
         from core.registry import get
         return get("system.profile").current() or {}
-    except Exception:
+    except Exception as e:
+        from core.logger import log
+        log.debug(f"⚠️ [Config] 读 system.profile 失败，profile 字段用默认: {e}")
         return {}
 
 

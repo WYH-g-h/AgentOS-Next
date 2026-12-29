@@ -251,9 +251,12 @@ class LocalSandbox(SandboxProtocol):
 
     def _effective_path_mode(self) -> str:
         from core.config import get_config
-        pm = get_config().get("path_mode")
-        if pm:
-            return pm
+        try:
+            pm = get_config().get("path_mode")
+            if pm:
+                return pm
+        except Exception as e:
+            log.debug(f"⚠️ [沙箱] 读 config.path_mode 失败，回退 permissions.json: {e}")
         return self._path_mode
 
     def _check_ssrf(self, domain: str) -> str | None:

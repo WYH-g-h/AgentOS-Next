@@ -22,10 +22,6 @@ def _text_of(content) -> str:
 
 
 def _extract_reasoning(msg) -> str | None:
-    """
-    提取 reasoning：优先 llm_provider.extract_reasoning（provider 契约）；
-    缺失/异常/返回空时回退内核默认（deepseek-reasoner 字段约定）。
-    """
     try:
         llm_provider = get(keys.LLM_PROVIDER)
         extract = getattr(llm_provider, "extract_reasoning", None)
@@ -33,13 +29,12 @@ def _extract_reasoning(msg) -> str | None:
             rc = extract(msg)
             if rc:
                 return str(rc)
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug(f"  -> ⚠️ [Engine] llm_provider.extract_reasoning 失败，回退内核默认: {e}")
     return _default_extract_reasoning(msg)
 
 
 def _default_extract_reasoning(msg) -> str | None:
-    """内核默认回退：读 additional_kwargs / response_metadata 的 reasoning_content。"""
     try:
         ak = getattr(msg, "additional_kwargs", {}) or {}
         if ak.get("reasoning_content"):
@@ -47,8 +42,8 @@ def _default_extract_reasoning(msg) -> str | None:
         rm = getattr(msg, "response_metadata", {}) or {}
         if rm.get("reasoning_content"):
             return str(rm["reasoning_content"])
-    except Exception:
-        pass
+    except Exception as e:
+        log.debug(f"  -> ⚠️ [Engine] 内核默认 reasoning 提取失败: {e}")
     return None
 
 
