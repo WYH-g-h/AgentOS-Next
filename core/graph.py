@@ -22,6 +22,32 @@ class AgentState(TypedDict):
     finished: bool
     recent_calls: list
 
+def _is_retryable_error(e: Exception) -> bool:
+    """
+    判断异常是否可重试：优先异常类型，fallback 字符串匹配。
+    覆盖 httpx 传输层异常 + openai API 异常（Timeout/Connection/RateLimit/5xx）。
+    """
+    try:
+        import httpx
+        if isinstance(e, (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError)):
+            return True
+    except Exception:
+        pass
+    try:
+        import openai
+        if isinstance(e, (openai.APITimeoutError, openai.APIConnectionError,
+                          openai.RateLimitError, openai.InternalServerError)):
+            return True
+        if isinstance(e, openai.APIStatusError):
+            return getattr(e, "status_code", 0) in (429, 500, 502, 503, 504)
+    except Exception:
+        pass
+    # fallback：字符串匹配（覆盖其他 provider / 未知异常）
+    err_str = str(e).lower()
+    return any(k in err_str for k in (
+        "timeout", "timed out", "connection", "503", "502", "429",
+        "rate limit", "temporarily", "overloaded", "service unavailable"
+    ))
 
 async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
     last_exc: BaseException | None = None
@@ -30,12 +56,7 @@ async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
             return await llm.ainvoke(messages)
         except Exception as e:
             last_exc = e
-            err_str = str(e).lower()
-            retryable = any(k in err_str for k in (
-                "timeout", "timed out", "connection", "503", "502", "429",
-                "rate limit", "temporarily", "overloaded", "service unavailable"
-            ))
-            if not retryable or attempt == max_retries - 1:
+            if not _is_retryable_error(e) or attempt == max_retries - 1:
                 raise
             wait = 2 ** attempt
             log.warning(

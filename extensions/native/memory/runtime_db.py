@@ -11,6 +11,10 @@
   traces(id INTEGER PK AUTOINCREMENT, session_id TEXT, step INTEGER,
          role TEXT, content TEXT, tool_calls TEXT, tool_call_id TEXT,
          tool_name TEXT, created_at REAL)
+
+WAL 模式：读不阻塞写、写不阻塞读（跨连接）；崩溃恢复更安全。
+单连接 + check_same_thread=False 仍需外部锁（sqlite3 连接对象非线程安全），
+_lock 串行化本进程内的所有访问；WAL 的收益主要在跨进程/崩溃恢复/文件锁定。
 """
 import json
 import os
@@ -53,16 +57,20 @@ CREATE INDEX IF NOT EXISTS idx_traces_session ON traces(session_id, id);
 
 class RuntimeDB:
     """线程安全的 SQLite 访问层。sqlite3 连接 check_same_thread=False 共享，
-    用 RLock 串行化写操作。"""
+    用 RLock 串行化写操作；WAL 模式让跨连接读不阻塞写。"""
 
     def __init__(self, db_path: str):
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
         self.db_path = db_path
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(db_path, check_same_thread=False)
+        self._conn = sqlite3.connect(db_path, check_same_thread=False, timeout=5.0)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(_SCHEMA)
+            # WAL：读不阻塞写、写不阻塞读（跨连接）；崩溃恢复更安全
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            # 写冲突时等最多 5s（而非立即 database is locked）
+            self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.commit()
 
     def close(self):
