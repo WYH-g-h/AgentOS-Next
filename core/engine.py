@@ -1,5 +1,7 @@
 # core/engine.py
 import time
+from collections.abc import Mapping
+from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage
 
@@ -22,6 +24,11 @@ def _text_of(content) -> str:
 
 
 def _extract_reasoning(msg) -> str | None:
+    """
+    提取 AIMessage 的推理过程。
+    优先 llm_provider.extract_reasoning（扩展可覆写）；
+    缺失/异常/返回空时回退内核默认（deepseek-reasoner 字段约定）。
+    """
     try:
         llm_provider = get(keys.LLM_PROVIDER)
         extract = getattr(llm_provider, "extract_reasoning", None)
@@ -35,6 +42,7 @@ def _extract_reasoning(msg) -> str | None:
 
 
 def _default_extract_reasoning(msg) -> str | None:
+    """内核默认回退：读 additional_kwargs / response_metadata 的 reasoning_content。"""
     try:
         ak = getattr(msg, "additional_kwargs", {}) or {}
         if ak.get("reasoning_content"):
@@ -45,6 +53,24 @@ def _default_extract_reasoning(msg) -> str | None:
     except Exception as e:
         log.debug(f"  -> ⚠️ [Engine] 内核默认 reasoning 提取失败: {e}")
     return None
+
+
+def _extract_finish_summary(tool_call: Mapping[str, Any]) -> str:
+    """
+    提取终止工具的 summary（用于 UI 展示 finish_task 的总结）。
+    优先 tool_provider.extract_finish_summary（契约）；缺失/异常时回退内核默认。
+    """
+    try:
+        tp = get(keys.TOOL_PROVIDER)
+        extract = getattr(tp, "extract_finish_summary", None)
+        if callable(extract):
+            return str(extract(tool_call) or "")
+    except Exception as e:
+        log.debug(f"  -> ⚠️ [Engine] tool_provider.extract_finish_summary 失败，回退内核默认: {e}")
+    # 内核默认回退：finish_task 的 args["summary"]
+    if tool_call.get("name") == "finish_task":
+        return str((tool_call.get("args") or {}).get("summary", "") or "")
+    return ""
 
 
 def _parse_event(event: dict) -> list[dict]:
@@ -81,7 +107,7 @@ def _parse_event(event: dict) -> list[dict]:
                             "name": tc["name"], "args": tc["args"],
                             "time": timestamp, "desc": item["desc"]}},
                         "ai_content": "",
-                        "finish_summary": tc["args"].get("summary", "") if tc["name"] == "finish_task" else "",
+                        "finish_summary": _extract_finish_summary(tc),
                     })
             if msg.content:
                 text = _text_of(msg.content)

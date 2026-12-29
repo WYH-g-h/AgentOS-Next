@@ -135,3 +135,9 @@ class ToolProvider:
     def is_terminal_tool(self, tool_name: str) -> bool:
         """finish_task 是任务终止工具。"""
         return tool_name == "finish_task"
+
+    def extract_finish_summary(self, tool_call: dict) -> str:
+        """finish_task 的 summary 在 args["summary"]。"""
+        if tool_call.get("name") == "finish_task":
+            return str((tool_call.get("args") or {}).get("summary", "") or "")
+        return ""

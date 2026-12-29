@@ -1,4 +1,4 @@
-# core/native/context.py
+# core/context.py
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 
 from core.config import get_config
@@ -11,9 +11,8 @@ from core.registry import get
 
 class ContextManager:
     def __init__(self):
-        _cfg = get_config()
-        self.max_history_tokens = _cfg.get("history_token_budget", 100000)
-        self.prompt_limit = _cfg.get("prompt_limit", 4000)
+        # 阈值不再在 __init__ 固化；每次 pack_for_agent 现读 get_config()（profile 切换立即生效）
+        pass
 
     def _get_tokenizer(self):
         try:
@@ -56,7 +55,9 @@ class ContextManager:
         except Exception:
             sys_prompt = "你是 AI 助手。"
         tokens = self._count_tokens(sys_prompt)
-        if tokens > self.prompt_limit:
+        _cfg = get_config()
+        prompt_limit = _cfg.get("prompt_limit", 4000)
+        if tokens > prompt_limit:
             log.warning(f"  -> ⚠️ [警告] 系统提示词过长 ({tokens} tokens)")
         return SystemMessage(content=sys_prompt), tokens
 
@@ -71,7 +72,7 @@ class ContextManager:
             return False
         return True
 
-    def _select_native(self, history: list) -> tuple[list, int]:
+    def _select_native(self, history: list, max_history_tokens: int) -> tuple[list, int]:
         if not history:
             return [], 0
         blocks = []
@@ -100,7 +101,7 @@ class ContextManager:
         used = 0
         for block in reversed(blocks):
             block_tokens = sum(self._msg_tokens(m) for m in block)
-            if used + block_tokens > self.max_history_tokens:
+            if used + block_tokens > max_history_tokens:
                 break
             selected_blocks.append(block)
             used += block_tokens
@@ -109,11 +110,15 @@ class ContextManager:
         return selected, used
 
     def pack_for_agent(self, messages: list) -> list:
+        _cfg = get_config()
+        max_history_tokens = _cfg.get("history_token_budget", 100000)
+        is_cloud = _cfg.get("is_cloud", True)
+
         sys_msg, sys_tokens = self._build_system_message()
         packed = [sys_msg]
-        if not get_config().get("is_cloud", True):
+        if not is_cloud:
             log.warning("  -> ⚠️ [大管家] 本地模式使用原生 tool 序列，若本地模型不支持 tool_calls 会失败。")
-        selected, history_tokens = self._select_native(messages)
+        selected, history_tokens = self._select_native(messages, max_history_tokens)
         packed.extend(selected)
         final_tokens = sys_tokens + history_tokens
         log.info(
