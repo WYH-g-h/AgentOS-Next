@@ -20,17 +20,9 @@
       "history_token_budget": null
     },
     "painter-creative": {
-      "description": "Blender/创意：只留 Blender 外部工具 + 输出区读写",
+      "description": "Blender/创意：全工具（含所有 Blender MCP 工具），屏蔽 shell/API",
       "model": null,
-      "allowed_tools": [
-        "execute_blender_code",
-        "get_objects_summary",
-        "get_blendfile_summary_datablocks",
-        "render_viewport_to_path",
-        "get_screenshot_of_area_as_image",
-        "fs_read", "fs_write", "fs_append", "fs_list",
-        "get_current_date", "finish_task"
-      ],
+      "allowed_tools": null,
       "blocked_tools": ["run_shell", "python_execute", "call_api"],
       "path_mode": "workspace",
       "system_prompt_extra": "当前处于创意模式：专注 3D 建模与渲染，优先用 Blender 工具。",

@@ -43,42 +43,39 @@ def _apply_profile_tool_filter(tools: list) -> list:
     return tools
 
 
-def get_all_active_tools(user_query: str = ""):
+# 外部工具里永远屏蔽的（工具名冲突/危险）
+_BLOCKED_EXTERNAL_NAMES = ("write_file", "edit_file", "read_file")
+# 本地模式（非云端）屏蔽的本地高危工具
+_BLOCKED_FOR_LOCAL = ("run_shell", "python_execute", "call_api")
+
+
+def _build_active_tools(verbose: bool = False) -> list:
+    """构造当前激活的工具列表（本地 + 外部，经 blocked/local 模式/profile 过滤）。"""
     custom_tools = get_custom_tools()
     standard_tools = get_cached_external_tools()
-    blocked_names = ["write_file", "edit_file", "read_file"]
-    valid_standard_tools = [t for t in standard_tools if t.name not in blocked_names]
+    valid_standard_tools = [t for t in standard_tools if t.name not in _BLOCKED_EXTERNAL_NAMES]
 
     active_tools = custom_tools + valid_standard_tools
-    log.info(
-        f"  -> [MCP Host] 本轮共装载了 {len(active_tools)} 个工具"
-        f"（本地 {len(custom_tools)} + 外部 {len(valid_standard_tools)}）"
-    )
+    if verbose:
+        log.info(
+            f"  -> [MCP Host] 本轮共装载了 {len(active_tools)} 个工具"
+            f"（本地 {len(custom_tools)} + 外部 {len(valid_standard_tools)}）"
+        )
 
     if not _is_cloud_mode():
-        blocked_for_local = ["run_shell", "python_execute", "call_api"]
-        filtered_custom = [t for t in custom_tools if t.name not in blocked_for_local]
-        filtered_standard = [t for t in valid_standard_tools if t.name not in blocked_for_local]
+        filtered_custom = [t for t in custom_tools if t.name not in _BLOCKED_FOR_LOCAL]
+        filtered_standard = [t for t in valid_standard_tools if t.name not in _BLOCKED_FOR_LOCAL]
         return _apply_profile_tool_filter(filtered_custom + filtered_standard)
 
     return _apply_profile_tool_filter(active_tools)
+
+
+def get_all_active_tools(user_query: str = ""):
+    return _build_active_tools(verbose=True)
 
 
 def get_all_active_tools_cached(user_query: str = ""):
-    custom_tools = get_custom_tools()
-    standard_tools = get_cached_external_tools()
-    blocked_names = ["write_file", "edit_file", "read_file"]
-    valid_standard_tools = [t for t in standard_tools if t.name not in blocked_names]
-
-    active_tools = custom_tools + valid_standard_tools
-
-    if not _is_cloud_mode():
-        blocked_for_local = ["run_shell", "python_execute", "call_api"]
-        filtered_custom = [t for t in custom_tools if t.name not in blocked_for_local]
-        filtered_standard = [t for t in valid_standard_tools if t.name not in blocked_for_local]
-        return _apply_profile_tool_filter(filtered_custom + filtered_standard)
-
-    return _apply_profile_tool_filter(active_tools)
+    return _build_active_tools(verbose=False)
 
 
 class ToolProvider:

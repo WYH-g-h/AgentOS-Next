@@ -35,7 +35,7 @@ _scanned_packages = _state.SCANNED_PACKAGES
 _get_lock = _state.GET_LOCK
 
 
-class Events:
+class HookEvents:
     """钩子事件名常量，避免魔法字符串拼错静默失效。"""
     BEFORE_LLM = "before_llm"
     AFTER_LLM = "after_llm"
@@ -43,6 +43,7 @@ class Events:
     AFTER_TOOL = "after_tool"
     ON_TOOL_ERROR = "on_tool_error"
 
+Events = HookEvents
 
 # 扫描
 def scan_and_load(package_name: str):

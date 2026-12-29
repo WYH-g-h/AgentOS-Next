@@ -4,22 +4,11 @@ import uuid
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from core.config import get_config
 from core.definitions.memory_store import MemoryStoreProtocol
 from core.definitions.paths import PathServiceProtocol
 from core.registry import get
+from extensions.native.memory.memory_policy import MemoryPolicy, _content_str
 from extensions.native.memory.runtime_db import RuntimeDB
-
-
-def _content_str(c) -> str:
-    if isinstance(c, str):
-        return c
-    if isinstance(c, list):
-        return " ".join(
-            b.get("text", "") for b in c
-            if isinstance(b, dict) and b.get("type") == "text"
-        )
-    return str(c or "")
 
 
 class MemoryStore(MemoryStoreProtocol):
@@ -27,6 +16,7 @@ class MemoryStore(MemoryStoreProtocol):
         self.workspace = workspace
         self.tokenizer = get("system.tokenizer")
         self.db = RuntimeDB(os.path.join(get("system.paths", expect=PathServiceProtocol).runtime_dir, "state.db"))
+        self.policy = MemoryPolicy(self.tokenizer)
 
     def list_sessions(self) -> list:
         return self.db.list_sessions()
@@ -54,43 +44,10 @@ class MemoryStore(MemoryStoreProtocol):
         if not messages:
             return
 
-        rounds = []
-
-        def _append_assistant(text: str):
-            if not text:
-                return
-            if rounds and rounds[-1][0]["role"] == "user":
-                rounds[-1].append({"role": "assistant", "content": text})
-            else:
-                rounds.append([{"role": "assistant", "content": text}])
-
-        for msg in messages:
-            if isinstance(msg, HumanMessage):
-                rounds.append([{"role": "user", "content": _content_str(msg.content)}])
-            elif isinstance(msg, AIMessage):
-                tc = getattr(msg, "tool_calls", None)
-                if tc:
-                    for call in tc:
-                        if call.get("name") == "finish_task":
-                            summary = (call.get("args") or {}).get("summary", "")
-                            if summary:
-                                _append_assistant(_content_str(summary))
-                                break
-                elif msg.content:
-                    _append_assistant(_content_str(msg.content))
-
-        budget = get_config().get("history_token_budget", 100000) // 2
-        kept_rounds = []
-        used = 0
-        for round_msgs in reversed(rounds):
-            round_tokens = sum(self.tokenizer.count(it["content"] or "") for it in round_msgs)
-            if used + round_tokens > budget:
-                break
-            kept_rounds.append(round_msgs)
-            used += round_tokens
-        kept_rounds.reverse()
-
-        items = [it for round_msgs in kept_rounds for it in round_msgs]
+        # 策略：成对裁剪 + 只保留最终回答 + 预算
+        rounds = self.policy.build_paired_rounds(messages)
+        kept_rounds = self.policy.trim_rounds_by_budget(rounds)
+        items = self.policy.flatten_rounds(kept_rounds)
 
         self.db.create_session(session_id)
         if items and items[0]["role"] == "user" and self.db.get_session_name(session_id) == "新对话":
@@ -98,14 +55,8 @@ class MemoryStore(MemoryStoreProtocol):
 
         self.db.save_messages(session_id, items)
 
-        tool_call_count = sum(
-            1 for m in messages
-            if isinstance(m, AIMessage) and getattr(m, "tool_calls", None)
-        )
-        token_total = sum(
-            self.tokenizer.count(_content_str(getattr(m, "content", "") or "")) for m in messages
-        )
-        self.db.update_stats(session_id, len(items), tool_call_count, token_total)
+        stats = self.policy.compute_stats(messages)
+        self.db.update_stats(session_id, len(items), stats["tool_call_count"], stats["token_total"])
 
     def save_execution_trace(self, session_id: str, messages: list):
         if not messages:
