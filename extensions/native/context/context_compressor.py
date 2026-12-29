@@ -261,26 +261,24 @@ class ContextCompressor(ContextCompressorProtocol):
     def compress(self, messages: list, query: str = "") -> list:
         if not messages:
             return messages
+
+        soft, hard = self._current_limits()
+        total = self._total(messages)
+        if total <= soft:
+            return messages
+
+        # 需要压缩时才查缓存（md5 是 O(n) 遍历，未超阈值时不白算）
         try:
             import hashlib
             import json as _json
             sig = hashlib.md5(
                 (_json.dumps([str(getattr(m, "content", ""))[:500] for m in messages], ensure_ascii=False) + (
-                            query or "")).encode()
+                        query or "")).encode()
             ).hexdigest()
             if sig in self._cache:
                 return self._cache[sig]
         except Exception:
             sig = None
-
-        soft, hard = self._current_limits()
-        total = self._total(messages)
-        if total <= soft:
-            if sig:
-                self._cache[sig] = messages
-                if len(self._cache) > 32:
-                    self._cache.pop(next(iter(self._cache)))
-            return messages
 
         compressible, protected = self._split_protected(messages)
 

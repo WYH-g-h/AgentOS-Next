@@ -12,6 +12,8 @@ _standard_tools_cache = None
 _standard_tools_mtime = -1
 _paths = PathService()
 MCP_REGISTRY_FILE = _paths.mcp_registry_file
+# 外部 MCP 连接超时（秒）；env 可覆盖，默认 10
+_EXTERNAL_CONNECT_TIMEOUT = int(os.environ.get("AGENT_EXTERNAL_MCP_TIMEOUT", "10"))
 
 
 async def get_external_plugins_tools():
@@ -32,7 +34,7 @@ async def get_external_plugins_tools():
         return _standard_tools_cache
 
     try:
-        with open(MCP_REGISTRY_FILE, encoding='utf-8') as f:
+        with open(MCP_REGISTRY_FILE, encoding="utf-8") as f:
             servers_config = json.load(f)
             if not servers_config:
                 _standard_tools_cache = []
@@ -46,13 +48,13 @@ async def get_external_plugins_tools():
     client = MultiServerMCPClient(servers_config)
 
     try:
-        tools = await asyncio.wait_for(client.get_tools(), timeout=30)
+        tools = await asyncio.wait_for(client.get_tools(), timeout=_EXTERNAL_CONNECT_TIMEOUT)
         log.info(f"  -> [MCP Host] 拉取到 {len(tools)} 个外部工具并已缓存。")
         _standard_tools_cache = tools
         _standard_tools_mtime = mtime
         return tools
     except TimeoutError:
-        log.error("  -> [MCP Host] 拉取外部插件工具超时（30s）")
+        log.error(f"  -> [MCP Host] 拉取外部插件工具超时（{_EXTERNAL_CONNECT_TIMEOUT}s）")
         _standard_tools_cache = []
         _standard_tools_mtime = mtime
         return []
