@@ -72,14 +72,17 @@ def get_custom_tools():
 
         def create_exec_func(tool_name):
             async def _exec(**kwargs):
+                import asyncio
                 print(f"  -> [MCP通信] 正在调用 {tool_name}，参数: {_redact_args(kwargs)}")
-                resp = mcp_client.send_request(
-                    {"action": "call_tool", "tool": tool_name, "args": kwargs}
+                resp = await asyncio.to_thread(
+                    mcp_client.send_request,
+                    {"action": "call_tool", "tool": tool_name, "args": kwargs},
                 )
                 if resp.get("status") == "success":
                     return str(resp.get("result"))
                 else:
                     return f"[工具执行失败] {resp.get('result')}"
+
             return _exec
 
         lc_tools.append(StructuredTool.from_function(

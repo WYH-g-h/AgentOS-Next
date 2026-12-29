@@ -1,4 +1,4 @@
-# extensions/toolchain/mcp.client.py
+# extensions/toolchain/mcp_client.py
 import atexit
 import concurrent.futures
 import json
@@ -17,6 +17,7 @@ class MCPClient:
         self.process = None
         self._lock = threading.Lock()
         self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self._pipe_dirty = False
 
         self.paths = PathService()
         self.base_dir = self.paths.base_dir
@@ -99,6 +100,11 @@ class MCPClient:
         if self.process is None or self.process.poll() is not None:
             return {"status": "error", "result": "MCP Server 已意外退出，请重启应用"}
 
+        # 上次超时导致管道可能脏 → 延迟到「真的要用」时才重启
+        if self._pipe_dirty:
+            self._recover("上次请求超时，管道可能脏，重启 MCP Server")
+            self._pipe_dirty = False
+
         def _do_request():
             with self._lock:
                 try:
@@ -125,8 +131,9 @@ class MCPClient:
         try:
             return future.result(timeout=timeout)
         except concurrent.futures.TimeoutError:
-            self._recover(f"工具执行超时 {timeout}s")
-            return {"status": "error", "result": f"工具执行超时（{timeout}s），已重启 MCP Server"}
+            # 不立即杀进程：标记脏，本次返回超时；下次请求前再 _recover
+            self._pipe_dirty = True
+            return {"status": "error", "result": f"工具执行超时（{timeout}s）"}
 
     def shutdown(self):
         if self.process and self.process.poll() is None:

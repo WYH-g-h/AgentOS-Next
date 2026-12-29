@@ -23,8 +23,7 @@ def _text_of(content) -> str:
 
 def _extract_reasoning(msg) -> str | None:
     """
-    提取 AIMessage 的推理过程。
-    优先 llm_provider.extract_reasoning（扩展可覆写）；
+    提取 reasoning：优先 llm_provider.extract_reasoning（provider 契约）；
     缺失/异常/返回空时回退内核默认（deepseek-reasoner 字段约定）。
     """
     try:
@@ -36,6 +35,11 @@ def _extract_reasoning(msg) -> str | None:
                 return str(rc)
     except Exception:
         pass
+    return _default_extract_reasoning(msg)
+
+
+def _default_extract_reasoning(msg) -> str | None:
+    """内核默认回退：读 additional_kwargs / response_metadata 的 reasoning_content。"""
     try:
         ak = getattr(msg, "additional_kwargs", {}) or {}
         if ak.get("reasoning_content"):

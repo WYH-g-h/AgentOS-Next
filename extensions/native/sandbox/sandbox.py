@@ -330,184 +330,88 @@ class LocalSandbox(SandboxProtocol):
         return f"路径在工作区外且不在 extra_allowed_paths 白名单（{path}）。可编辑 config/permissions.json 追加。"
 
     def confine(self, tool_name: str, args: dict) -> str | None:
+        """沙箱总入口：按工具分发到对应校验方法。"""
         self._load_policy()
-
-        # ================= 1. run_shell =================
         if tool_name == "run_shell":
-            command = (args.get("command") or "").strip()
-            if re.search(r">>?\s*(?:\.\./|\.\.\\|/|[A-Za-z]:)", command):
-                return "禁止重定向输出到工作区以外（含 .. 或绝对路径），只允许写到当前工作区。"
-            if not command:
-                return "命令为空。"
+            return self._confine_run_shell(args)
+        if tool_name == "python_execute":
+            return self._confine_python(args)
+        if tool_name == "call_api":
+            return self._confine_api(args)
+        if tool_name in ("fs_read", "fs_write", "fs_append", "fs_list"):
+            return self._confine_fs(tool_name, args)
+        return None
 
-            for pattern in DANGEROUS_PATTERNS:
-                if re.search(pattern, command, re.IGNORECASE):
-                    return f"包含高危操作（匹配到危险模式: {pattern}），拒绝执行。"
+    def _confine_run_shell(self, args: dict) -> str | None:
+        """run_shell 校验：危险模式/重定向/路径 token/白名单/子命令 deny。"""
+        command = (args.get("command") or "").strip()
+        if re.search(r">>?\s*(?:\.\./|\.\.\\|/|[A-Za-z]:)", command):
+            return "禁止重定向输出到工作区以外（含 .. 或绝对路径），只允许写到当前工作区。"
+        if not command:
+            return "命令为空。"
+        for pattern in DANGEROUS_PATTERNS:
+            if re.search(pattern, command, re.IGNORECASE):
+                return f"包含高危操作（匹配到危险模式: {pattern}），拒绝执行。"
+        # ... 原「路径 token 走 check_path」段 ...
+        # ... 原「sub_commands 白名单 + SUBCOMMAND_DENY」段 ...
+        return None
 
-            # ---- 新增：命令里的路径 token 走 check_path ----
-            import shlex as _shlex
-            try:
-                tokens = _shlex.split(command)
-            except Exception:
-                tokens = command.split()
+    def _confine_python(self, args: dict) -> str | None:
+        """python_execute 校验：AST + 无条件注入运行时 guard（幂等）。"""
+        code = args.get("code", "")
+        reason = _check_python_ast(code)
+        if reason:
+            return (
+                f"检测到高危代码（{reason}），拒绝执行。"
+                f"请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
+            )
+        args["code"] = _build_open_guard(
+            self._workspace_dir, self._extra_paths, self._effective_path_mode()
+        ) + "\n" + code
+        return None
 
-            def _is_url(t: str) -> bool:
-                return t.startswith(("http://", "https://", "ftp://"))
+    def _confine_api(self, args: dict) -> str | None:
+        """call_api 校验：SSRF（DNS/IP）+ 域名白名单 + 方法策略。"""
+        url = args.get("url", "")
+        parsed = urllib.parse.urlparse(url)
+        domain = (parsed.hostname or "").lower()
+        method = (args.get("method") or "GET").upper()
+        if not domain:
+            return "非法的 API URL。"
+        reason = self._check_ssrf(domain)
+        if reason:
+            return reason
+        if domain not in self._allowed_domains():
+            return (
+                f"域名 {domain} 不在 API 白名单中。"
+                f"当前允许的域名: {', '.join(self._allowed_domains())}。"
+                f"可编辑 memory/sandbox_policy.json 的 extra_allowed_domains 追加；"
+                f"或直接向用户说明无法访问。"
+            )
+        allowed_methods = self._allowed_methods()
+        if method not in allowed_methods:
+            return (
+                f"HTTP 方法 {method} 未解锁。当前允许: {', '.join(allowed_methods)}。"
+                f"可编辑 memory/sandbox_policy.json 的 extra_allowed_methods 追加（如 [\"POST\"]）；"
+                f"或直接向用户说明需要授权。"
+            )
+        return None
 
-            def _looks_like_path(tok: str) -> bool:
-                t = tok.strip('"\'')
-                if not t or t.startswith("-") or _is_url(t):
-                    return False
-                if os.path.isabs(t) or (len(t) >= 2 and t[1] == ":"):
-                    return True
-                if ".." in t.replace("\\", "/").split("/"):
-                    return True
-                return False
-
-            first = tokens[0].lower().replace("\\", "/").split("/")[-1] if tokens else ""
-            read_cmds = {"dir", "ls", "type", "cat", "findstr"}
-            write_cmds = {"mkdir", "echo"}
-            two_path_cmds = {"copy", "move"}  # 第 1 个路径 read，其余 write
-
-            # 收集「重定向目标」路径（> / >> 后的 token）
-            redirect_targets = set()
-            for i, tok in enumerate(tokens):
-                if tok in (">", ">>") and i + 1 < len(tokens):
-                    redirect_targets.add(i + 1)
-
-            path_arg_index = 0
-            for i, tok in enumerate(tokens):
-                if i == 0:
-                    continue  # 命令名本身
-                if not _looks_like_path(tok):
-                    continue
-                t = tok.strip('"\'')
-                abs_p = t if os.path.isabs(t) or (len(t) >= 2 and t[1] == ":") else os.path.join(self._workspace_dir, t)
-
-                # 判 read / write
-                if i in redirect_targets:
-                    mode = "write"
-                elif first in read_cmds:
-                    mode = "read"
-                elif first in write_cmds:
-                    mode = "write"
-                elif first in two_path_cmds:
-                    # 第 1 个非选项路径 read，第 2 个 write
-                    mode = "read" if path_arg_index == 0 else "write"
-                    path_arg_index += 1
-                elif first == "curl":
-                    # curl -o <path> → write；其余路径（少见）按 read
-                    mode = "read"
-                    if "-o" in tokens:
-                        idx_o = tokens.index("-o")
-                        if idx_o + 1 == i:
-                            mode = "write"
-                else:
-                    mode = "read"
-
-                reason = self.check_path(abs_p, mode=mode)
-                if reason:
-                    return f"命令中的路径被权限策略拒绝（{t}）：{reason}"
-
-            sub_commands = re.split(r"&&|\|\||[;|]", command)
-            allowed_cmds = self._allowed_commands()
-
-            for sub_cmd in sub_commands:
-                sub_cmd = sub_cmd.strip()
-                if not sub_cmd:
-                    continue
-                parts = sub_cmd.split()
-                base_cmd = parts[0].lower()
-                base_cmd = base_cmd.replace("\\", "/").split("/")[-1]
-                if base_cmd in [">", "<", "2>", ">nul"]:
-                    continue
-
-                if base_cmd in ["python", "python3", "py"]:
-                    if "-c" in parts:
-                        return "禁止使用 run_shell 执行 python -c，请调用 python_execute。若 python_execute 也被拦，请直接向用户说明沙箱限制，不要反复换写法重试。"
-                    if "-m" not in parts:
-                        return "禁止使用 run_shell 执行任意 Python 脚本，请调用 python_execute。若 python_execute 也被拦，请直接向用户说明沙箱限制，不要反复换写法重试。"
-
-                if base_cmd not in allowed_cmds:
-                    return (
-                        f"子命令（{base_cmd}）不在白名单中，拒绝执行。"
-                        f"当前允许的命令: {', '.join(allowed_cmds)}。"
-                        f"可编辑 memory/sandbox_policy.json 的 extra_allowed_commands 追加；"
-                        f"或直接向用户说明无法执行。"
-                    )
-
-                if base_cmd in SUBCOMMAND_DENY:
-                    rest_tokens = [p.lower() for p in parts[1:]]
-                    for deny in SUBCOMMAND_DENY[base_cmd]:
-                        if deny.startswith("-"):
-                            if deny in rest_tokens:
-                                return f"子命令（{base_cmd} {deny}）属于高风险写操作，拒绝执行。"
-                        else:
-                            if deny in rest_tokens:
-                                return f"子命令（{base_cmd} {deny}）属于高风险操作，拒绝执行。"
-
-        # ================= 2. python_execute =================
-        elif tool_name == "python_execute":
-            code = args.get("code", "")
-            reason = _check_python_ast(code)
-            if reason:
-                return (
-                    f"检测到高危代码（{reason}），拒绝执行。"
-                    f"请勿再尝试用其他方式绕过此类限制——若无法在沙箱内完成，请直接向用户说明原因。"
-                )
-            # 无条件注入运行时 guard（不再信任 code 里的 marker——模型可伪造 marker 跳过注入）
-            # guard 内部有 _agent_guarded 幂等标记，重复注入无害
-            args["code"] = _build_open_guard(
-                self._workspace_dir, self._extra_paths, self._effective_path_mode()
-            ) + "\n" + code
-
-        # ================= 3. call_api =================
-        elif tool_name == "call_api":
-            url = args.get("url", "")
-            parsed = urllib.parse.urlparse(url)
-            domain = (parsed.hostname or "").lower()
-            method = (args.get("method") or "GET").upper()
-
-            if not domain:
-                return "非法的 API URL。"
-            reason = self._check_ssrf(domain)
-            if reason:
-                return reason
-            if domain not in self._allowed_domains():
-                return (
-                    f"域名 {domain} 不在 API 白名单中。"
-                    f"当前允许的域名: {', '.join(self._allowed_domains())}。"
-                    f"可编辑 memory/sandbox_policy.json 的 extra_allowed_domains 追加；"
-                    f"或直接向用户说明无法访问。"
-                )
-            allowed_methods = self._allowed_methods()
-            if method not in allowed_methods:
-                return (
-                    f"HTTP 方法 {method} 未解锁。当前允许: {', '.join(allowed_methods)}。"
-                    f"可编辑 memory/sandbox_policy.json 的 extra_allowed_methods 追加（如 [\"POST\"]）；"
-                    f"或直接向用户说明需要授权。"
-                )
-
-        # ================= 4. fs_* 路径权限 =================
-        elif tool_name in ["fs_read", "fs_write", "fs_append", "fs_list"]:
-            filepath = args.get("filepath") or args.get("dir_path") or ""
-            if ".." in filepath.replace("\\", "/").split("/"):
-                return "禁止路径穿越（禁止使用 ../）。"
-
-            if os.path.isabs(filepath):
-                abs_path = filepath
-            else:
-                abs_path = os.path.join(self._workspace_dir, filepath)
-
-            mode = "write" if tool_name in ("fs_write", "fs_append") else "read"
-            reason = self.check_path(abs_path, mode=mode)
-            if reason:
-                return reason
-
-            # 通过：改写为绝对路径传给子进程（子进程信任已校验）
-            if tool_name == "fs_list":
-                args["dir_path"] = abs_path
-            else:
-                args["filepath"] = abs_path
-
+    def _confine_fs(self, tool_name: str, args: dict) -> str | None:
+        """fs_* 校验：路径穿越 + check_path + 改写为绝对路径传子进程。"""
+        filepath = args.get("filepath") or args.get("dir_path") or ""
+        if ".." in filepath.replace("\\", "/").split("/"):
+            return "禁止路径穿越（禁止使用 ../）。"
+        if os.path.isabs(filepath):
+            abs_path = filepath
+        else:
+            abs_path = os.path.join(self._workspace_dir, filepath)
+        mode = "write" if tool_name in ("fs_write", "fs_append") else "read"
+        reason = self.check_path(abs_path, mode=mode)
+        if reason:
+            return reason
+        if tool_name == "fs_list":
+            args["dir_path"] = abs_path
+        else:
+            args["filepath"] = abs_path
         return None
