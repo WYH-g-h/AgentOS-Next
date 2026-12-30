@@ -232,3 +232,59 @@ def resolve_config() -> dict:
         base["context_window"] = 65536
     base.setdefault("path_mode", None)
     return base
+
+def _detect_source(field: str) -> str:
+    """
+    粗粒度来源判断（用于来源追踪展示）：
+    - env：相关 env 变量被设（如 AGENT_MAX_STEPS / AGENT_MODEL / AGENT_COMPRESS_* / USE_CLOUD_MODEL）
+    - profile：profile 有对应字段（model/path_mode/allowed_tools/blocked_tools/
+      system_prompt_extra/history_token_budget）
+    - default：其余（来自 NATIVE_CONF / 内核默认）
+    """
+    # env 覆盖的字段映射
+    env_map = {
+        "max_agent_steps": "AGENT_MAX_STEPS",
+        "time_limit": "AGENT_TIME_LIMIT",
+        "model": "AGENT_MODEL",
+        "soft_limit": "AGENT_COMPRESS_SOFT_LIMIT",
+        "hard_limit": "AGENT_COMPRESS_HARD_LIMIT",
+        "keep_recent_rounds": "AGENT_COMPRESS_KEEP_ROUNDS",
+        "is_cloud": "USE_CLOUD_MODEL",
+    }
+    if field in env_map and os.environ.get(env_map[field], "").strip():
+        return "env"
+    # profile 覆盖的字段
+    prof = _current_profile()
+    profile_fields = {
+        "model": "model",
+        "path_mode": "path_mode",
+        "allowed_tools": "allowed_tools",
+        "blocked_tools": "blocked_tools",
+        "system_prompt_extra": "system_prompt_extra",
+        "soft_limit": "history_token_budget",   # profile 的 history_token_budget → soft_limit
+        "hard_limit": "history_token_budget",
+    }
+    if field in profile_fields:
+        pk = profile_fields[field]
+        pv = prof.get(pk)
+        if pk == "history_token_budget":
+            if pv:
+                return "profile"
+        elif pv is not None and pv != "" and pv != []:
+            return "profile"
+    # 文件/默认归 default（resolve_config 里配置源是 NATIVE_CONF；models.json 影响 model 时已是 default 来源）
+    return "default"
+
+
+def resolve_config_with_sources() -> dict:
+    """
+    返回 {field: {"value": 值, "source": "env"|"profile"|"default"}}。
+    供 GET /config 可观测（调试「这个值哪来的」）。
+    注意：source 是粗粒度判断（不区分「部署文件」和「内核默认」，统一归 default）。
+    """
+    cfg = resolve_config()
+    out = {}
+    for k, v in cfg.items():
+        # 内部字段不展示来源（或也展示）
+        out[k] = {"value": v, "source": _detect_source(k)}
+    return out

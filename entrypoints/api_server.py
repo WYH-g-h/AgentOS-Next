@@ -89,6 +89,15 @@ async def list_models():
     # 回退（极端情况 provider 没实现 list_detail）
     return {"current": None, "models": []}
 
+@app.get("/config")
+async def get_config_endpoint():
+    """当前解析后的配置 + 来源追踪（env/profile/default）。"""
+    try:
+        from extensions.native.system.config import resolve_config_with_sources
+        return resolve_config_with_sources()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"读取配置失败: {e}")
+
 
 @app.get("/profiles")
 async def list_profiles():
