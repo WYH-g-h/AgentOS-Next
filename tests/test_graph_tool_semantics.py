@@ -8,8 +8,8 @@ import asyncio
 
 def test_tool_provider_extract_finish_summary(rt):
     """extract_finish_summary 契约：finish_task 取 args.summary，其他返回空。"""
-    from core.registry import get
     from core.definitions import keys
+    from core.registry import get
     tp = get(keys.TOOL_PROVIDER)
     assert callable(getattr(tp, "extract_finish_summary", None))
     assert tp.extract_finish_summary({"name": "finish_task", "args": {"summary": "完成"}}) == "完成"
@@ -24,8 +24,8 @@ def test_engine_extract_finish_summary_fallback(rt):
 
 
 def test_repeat_signature_rules(rt):
-    from core.registry import get
     from core.definitions import keys
+    from core.registry import get
     tp = get(keys.TOOL_PROVIDER)
     # call_api：method+host+path，path 不同 → 指纹不同
     s1 = tp.repeat_signature("call_api", {"url": "https://api.github.com/users/octocat", "method": "GET"})
@@ -40,8 +40,8 @@ def test_repeat_signature_rules(rt):
 
 def test_is_terminal_tool(rt):
     """is_terminal_tool：finish_task True，其他 False。"""
-    from core.registry import get
     from core.definitions import keys
+    from core.registry import get
     tp = get(keys.TOOL_PROVIDER)
     assert tp.is_terminal_tool("finish_task") is True
     assert tp.is_terminal_tool("fs_read") is False

@@ -221,5 +221,14 @@ def resolve_config() -> dict:
         base["hard_limit"] = max(base["hard_limit"], 1500)
     base.setdefault("keep_recent_rounds", 3)
     base.setdefault("model", None)
+    # ---- context_window（按当前 model 查模型注册表；失败 fallback 65536）----
+    try:
+        from extensions.native.system.llm_models import get_models
+        _models = get_models()
+        _name = base.get("model")
+        _cfg = _models.get(_name or "") or next(iter(_models.values()), {})
+        base["context_window"] = int(_cfg.get("context_window") or _cfg.get("num_ctx") or 65536)
+    except Exception:
+        base["context_window"] = 65536
     base.setdefault("path_mode", None)
     return base

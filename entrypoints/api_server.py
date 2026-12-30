@@ -83,22 +83,11 @@ async def health():
 
 @app.get("/models")
 async def list_models():
-    from extensions.native.system.llm_models import MODELS
-    try:
-        provider = get("llm.provider")
-        current_name = provider.current_name() if hasattr(provider, "current_name") else None
-    except Exception:
-        current_name = None
-    items = []
-    for name, cfg in MODELS.items():
-        items.append({
-            "name": name,
-            "provider": cfg.get("provider"),
-            "model": cfg.get("model"),
-            "context_window": cfg.get("context_window") or cfg.get("num_ctx"),
-            "current": name == current_name,
-        })
-    return {"current": current_name, "models": items}
+    provider = get("llm.provider")
+    if hasattr(provider, "list_detail"):
+        return provider.list_detail()
+    # 回退（极端情况 provider 没实现 list_detail）
+    return {"current": None, "models": []}
 
 
 @app.get("/profiles")

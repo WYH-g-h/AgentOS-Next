@@ -6,7 +6,7 @@
 - 保护区（最近 N 轮）保留
 - env 覆盖阈值生效
 """
-from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 
 def _make_long_history(n_rounds: int = 8):
@@ -26,8 +26,8 @@ def _make_long_history(n_rounds: int = 8):
 
 def test_compress_noop_when_under_soft_limit(rt):
     """未超 soft_limit → 返回原消息（不压缩）。"""
-    from core.registry import get
     from core.config import get_config
+    from core.registry import get
     comp = get("context.compressor")
     # 设一个很大的 soft_limit
     import os
@@ -46,8 +46,9 @@ def test_compress_noop_when_under_soft_limit(rt):
 
 def test_compress_compresses_long_tool_output(rt):
     """超阈值 → 长 ToolMessage 被压缩（头尾 + 结构摘要）。"""
-    from core.registry import get
     import os
+
+    from core.registry import get
     comp = get("context.compressor")
     old_soft = os.environ.get("AGENT_COMPRESS_SOFT_LIMIT")
     old_hard = os.environ.get("AGENT_COMPRESS_HARD_LIMIT")
@@ -72,8 +73,9 @@ def test_compress_compresses_long_tool_output(rt):
 
 def test_compress_protects_recent_rounds(rt):
     """保护区：最近 N 轮（keep_recent_rounds）的 user/assistant 保留。"""
-    from core.registry import get
     import os
+
+    from core.registry import get
     comp = get("context.compressor")
     old_soft = os.environ.get("AGENT_COMPRESS_SOFT_LIMIT")
     old_hard = os.environ.get("AGENT_COMPRESS_HARD_LIMIT")
@@ -95,8 +97,9 @@ def test_compress_protects_recent_rounds(rt):
 
 def test_compress_keeps_high_priority_messages(rt):
     """高优先级（【决策】标记）整条保留。"""
-    from core.registry import get
     import os
+
+    from core.registry import get
     comp = get("context.compressor")
     old_soft = os.environ.get("AGENT_COMPRESS_SOFT_LIMIT")
     old_hard = os.environ.get("AGENT_COMPRESS_HARD_LIMIT")

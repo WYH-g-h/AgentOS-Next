@@ -163,17 +163,15 @@ class ContextCompressor(ContextCompressorProtocol):
         return int(soft), max(int(hard), 1500)
 
     def _resolve_context_window(self) -> int:
-        """按当前默认模型取 context_window；拿不到 fallback 65536。"""
+        """按当前配置取 context_window；拿不到 fallback 65536。"""
         try:
-            from extensions.native.system.llm_models import MODELS
-            provider = get("llm.provider")
-            name = provider._resolve_name(None) if hasattr(provider, "_resolve_name") else None
-            cfg = MODELS.get(name or "")
-            if not cfg:
-                cfg = next(iter(MODELS.values()), {})
-            return int(cfg.get("context_window") or cfg.get("num_ctx") or 65536)
+            from core.config import get_config
+            cw = get_config().get("context_window")
+            if cw:
+                return int(cw)
         except Exception:
-            return 65536
+            pass
+        return 65536
 
     # ---------- helpers ----------
 

@@ -6,6 +6,9 @@
   model: 实际模型名
   base_url / api_key_env / temperature / max_tokens（openai_compat）
   num_ctx（ollama）
+  context_window: 上下文窗口（用于压缩阈值）
+
+热刷新：config/models.json 按 mtime 检查，改动后下次 get_models() 生效（不重启）。
 """
 import json
 import os
@@ -73,4 +76,29 @@ def load_models() -> dict:
     return models
 
 
-MODELS = load_models()
+# ---- 热刷新：按 models.json mtime 缓存 ----
+_models_cache: dict | None = None
+_models_mtime: float = -1
+
+
+def _models_file_path() -> str:
+    return os.path.join(PathService().base_dir, "config", "models.json")
+
+
+def get_models() -> dict:
+    """热刷新版：config/models.json mtime 变则重载。无变化返回缓存。"""
+    global _models_cache, _models_mtime
+    try:
+        path = _models_file_path()
+        mtime = os.path.getmtime(path) if os.path.exists(path) else -1
+    except Exception:
+        mtime = -1
+    if _models_cache is not None and mtime == _models_mtime:
+        return _models_cache
+    _models_cache = load_models()
+    _models_mtime = mtime
+    return _models_cache
+
+
+# 兼容旧引用：启动时加载一次的常量（热刷新请用 get_models()）
+MODELS = get_models()

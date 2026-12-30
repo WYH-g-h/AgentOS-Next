@@ -2,7 +2,7 @@
 import os
 
 from core.logger import log
-from extensions.native.system.llm_models import MODELS
+from extensions.native.system.llm_models import get_models
 
 
 class LLMProvider:
@@ -18,15 +18,16 @@ class LLMProvider:
         cfg_model = get_config().get("model")
         if cfg_model:
             return cfg_model
-        return next(iter(MODELS.keys()), "deepseek-chat")
+        return next(iter(get_models().keys()), "deepseek-chat")
 
     def get(self, name: str | None = None):
+        models = get_models()
         name = self._resolve_name(name)
-        cfg = MODELS.get(name)
+        cfg = models.get(name)
         if not cfg:
             log.warning(f"  -> ⚠️ [LLM] 未知模型 '{name}'，回退到默认")
             fallback_name = self._resolve_name(None)
-            cfg = MODELS.get(fallback_name) or next(iter(MODELS.values()))
+            cfg = models.get(fallback_name) or next(iter(models.values()))
             name = fallback_name
 
         provider = cfg.get("provider", "openai_compat")
@@ -58,7 +59,7 @@ class LLMProvider:
         return inst
 
     def list(self) -> list[str]:
-        return list(MODELS.keys())
+        return list(get_models())
 
     def reload(self):
         pass  # 无缓存可清
@@ -85,3 +86,26 @@ class LLMProvider:
         except Exception:
             pass
         return None
+
+    def list_detail(self) -> dict:
+        """
+        模型列表详情：{current: 当前模型名, models: [{name, provider, model, context_window, current}]}
+        供 /models 接口用（收口：不再让 api_server 直接 import MODELS）。
+        """
+        from extensions.native.system.llm_models import get_models
+        models = get_models()
+        current_name = None
+        try:
+            current_name = self._resolve_name(None)
+        except Exception:
+            pass
+        items = []
+        for name, cfg in models.items():
+            items.append({
+                "name": name,
+                "provider": cfg.get("provider"),
+                "model": cfg.get("model"),
+                "context_window": cfg.get("context_window") or cfg.get("num_ctx"),
+                "current": name == current_name,
+            })
+        return {"current": current_name, "models": items}
