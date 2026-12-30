@@ -244,6 +244,32 @@ def build_react_graph():
     workflow.add_conditional_edges("agent", should_continue, {"continue": "tools", "end": END})
     workflow.add_conditional_edges("tools", after_tools, {"continue": "agent", "end": END})
 
-    memory = MemorySaver()
-    app = workflow.compile(checkpointer=memory)
+    def _build_checkpointer():
+        """
+        构造图状态 checkpointer：优先 SqliteSaver（持久化到 workspace/.runtime/checkpoints.db），
+        失败回退 MemorySaver（进程内存，不持久化）。
+
+        SqliteSaver 是同步版（langgraph.checkpoint.sqlite）；
+        graph.astream（async）内部会用 to_thread 包装同步 saver 方法，可正常跑。
+        DB 路径走 get("system.paths").runtime_dir（已有服务，不新增路径常量）。
+        """
+        try:
+            import os
+            import sqlite3
+
+            from langgraph.checkpoint.sqlite import SqliteSaver
+
+            from core.definitions import keys as _keys
+            from core.registry import get as _get
+            paths = _get(_keys.PATHS)
+            os.makedirs(paths.runtime_dir, exist_ok=True)
+            ckpt_path = os.path.join(paths.runtime_dir, "checkpoints.db")
+            conn = sqlite3.connect(ckpt_path, check_same_thread=False)
+            return SqliteSaver(conn)
+        except Exception as e:
+            log.warning(f"  -> ⚠️ [Graph] SqliteSaver 不可用，回退 MemorySaver: {e}")
+            return MemorySaver()
+
+    checkpointer = _build_checkpointer()
+    app = workflow.compile(checkpointer=checkpointer)
     return app
