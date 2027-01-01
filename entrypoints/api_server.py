@@ -67,7 +67,9 @@ class RenameSessionRequest(BaseModel):
 class ProfileSwitchRequest(BaseModel):
     profile_id: str
 
-
+class ApprovalDecisionRequest(BaseModel):
+    decision: str      # allow | deny
+    scope: str = "once"  # once | always | never_ask
 # ---------- 健康 / 模型 / Profile / 工具 ----------
 
 @app.get("/health")
@@ -182,6 +184,25 @@ async def chat_stream(req: ChatRequest):
         except Exception as e:
             yield ev.format_sse({"event": ev.ERROR, "data": str(e)})
     return EventSourceResponse(event_generator())
+
+
+@app.get("/approvals")
+async def list_approvals():
+    from extensions.native.system.approval_manager import ApprovalManager
+    return {"pending": ApprovalManager().list_pending()}
+
+
+@app.post("/approvals/{approval_id}")
+async def decide_approval(approval_id: int, req: ApprovalDecisionRequest):
+    from extensions.native.system.approval_manager import ApprovalManager
+    if req.decision not in ("allow", "deny"):
+        raise HTTPException(status_code=400, detail="decision 必须是 allow 或 deny")
+    if req.scope not in ("once", "always", "never_ask"):
+        raise HTTPException(status_code=400, detail="scope 必须是 once/always/never_ask")
+    ok = ApprovalManager().decide(approval_id, req.decision, req.scope)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"审批 {approval_id} 不存在")
+    return {"status": "ok", "approval_id": approval_id, "decision": req.decision, "scope": req.scope}
 
 
 if __name__ == "__main__":

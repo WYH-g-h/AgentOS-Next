@@ -52,6 +52,20 @@ CREATE TABLE IF NOT EXISTS traces (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_traces_session ON traces(session_id, id);
+CREATE TABLE IF NOT EXISTS approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT,
+    tool TEXT NOT NULL,
+    args_json TEXT,
+    signature TEXT NOT NULL,
+    reason TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    decision TEXT,
+    scope TEXT,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_approvals_signature ON approvals(signature);
+CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status);
 """
 
 
@@ -209,3 +223,56 @@ class RuntimeDB:
                 (time.time(), message_count, tool_call_count, token_total, session_id),
             )
             self._conn.commit()
+
+    # ---------- approvals ----------
+
+    def create_approval(self, session_id, tool, args_json, signature, reason) -> int:
+        now = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO approvals(session_id, tool, args_json, signature, reason, status, created_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (session_id, tool, args_json, signature, reason, "pending", now),
+            )
+            self._conn.commit()
+            return cur.lastrowid
+
+    def get_approval(self, approval_id: int):
+        with self._lock:
+            r = self._conn.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
+        return dict(r) if r else None
+
+    def list_approvals(self, status: str | None = "pending") -> list[dict]:
+        with self._lock:
+            if status:
+                rows = self._conn.execute(
+                    "SELECT * FROM approvals WHERE status=? ORDER BY id DESC", (status,)
+                ).fetchall()
+            else:
+                rows = self._conn.execute("SELECT * FROM approvals ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def decide_approval(self, approval_id: int, decision: str, scope: str) -> bool:
+        """decision: allow|deny；scope: once|always|never_ask。"""
+        # status：once → approved_once/denied_once；always/never_ask → allowed/denied
+        if scope == "once":
+            status = "approved_once" if decision == "allow" else "denied_once"
+        else:
+            status = "allowed" if decision == "allow" else "denied"
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE approvals SET status=?, decision=?, scope=? WHERE id=?",
+                (status, decision, scope, approval_id),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def find_decision_by_signature(self, signature: str):
+        """查某签名是否已有 always 决策（allowed/denied）。返回最近一条的 decision 或 None。"""
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT decision, status, scope FROM approvals WHERE signature=? AND status IN ('allowed','denied') "
+                "ORDER BY id DESC LIMIT 1",
+                (signature,),
+            ).fetchone()
+        return dict(r) if r else None

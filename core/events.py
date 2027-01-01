@@ -14,6 +14,7 @@ TEXT = "text"
 END = "end"
 ERROR = "error"
 REASONING = "reasoning"
+APPROVAL_REQUIRED = "approval_required"
 
 
 def format_sse(chunk: dict) -> dict:

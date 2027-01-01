@@ -176,6 +176,12 @@ def build_react_graph():
                 Events.BEFORE_TOOL, tool_name=tool_name, args=args, fail_closed=True
             )
             if intercept_result:
+                if "NEEDS_APPROVAL" in str(intercept_result):
+                    log.info(f"  -> ⏳ [审批] {tool_name} 等待人工审批")
+                    return ToolMessage(
+                        content=f"⏳ 该工具调用需要人工审批，已提交审批请求。请等待用户决策后重试（或先向用户说明）。\n{intercept_result}",
+                        tool_call_id=tool_id,
+                    ), _terminal, sig
                 log.warning(f"  -> 🛡️ [钩子拦截] {tool_name}: {intercept_result}")
                 return ToolMessage(content=str(intercept_result), tool_call_id=tool_id), _terminal, sig
 

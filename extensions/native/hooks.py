@@ -14,11 +14,47 @@ from core.registry import Events, get, hook
 
 @hook(Events.BEFORE_TOOL, hook_id="native_sandbox")
 def native_sandbox_interceptor(tool_name: str, args: dict):
-    sandbox: SandboxProtocol = get("system.sandbox", expect=SandboxProtocol)
+    def _make_signature(tool_name: str, args: dict) -> str:
+        """资源级指纹：优先 ToolProvider.repeat_signature，缺失用全参数 md5。"""
+        try:
+            from core.definitions import keys
+            from core.registry import get as _get
+            tp = _get(keys.TOOL_PROVIDER)
+            sig = getattr(tp, "repeat_signature", None)
+            if callable(sig):
+                return sig(tool_name, args)
+        except Exception:
+            pass
+        try:
+            import hashlib
+            import json as _json
+            s = _json.dumps(args, ensure_ascii=False, sort_keys=True)
+            return f"{tool_name}::{hashlib.md5(s.encode('utf-8')).hexdigest()[:12]}"
+        except Exception:
+            return f"{tool_name}::{str(args)[:80]}"
+    sandbox = get("system.sandbox", expect=SandboxProtocol)
     denied_reason = sandbox.confine(tool_name, args)
     if denied_reason:
-        return f"❌ [沙箱拦截] {denied_reason}"
+        # 需审批：查记忆（always allow/deny）→ 未决则创建 pending + 返回 NEEDS_APPROVAL 标记
+        try:
+            from extensions.native.system.approval_manager import ApprovalManager
 
+            sig = _make_signature(tool_name, args)
+            am = ApprovalManager()
+            decided = am.is_decided(sig)
+            if decided == "allow":
+                pass  # 已 always allow → 放行（继续走凭证注入）
+            elif decided == "deny":
+                return f"❌ [审批拒绝] {denied_reason}"
+            else:
+                # 未决 → 创建 pending + 返回 NEEDS_APPROVAL 标记
+                am.create_pending("", tool_name, args, sig, denied_reason)
+                return f"⏳ [NEEDS_APPROVAL] {tool_name}: {denied_reason}"
+        except Exception as e:
+            log.warning(f"  -> ⚠️ [审批] 处理失败，回退直接拒绝: {e}")
+            return f"❌ [沙箱拦截] {denied_reason}"
+
+    # 凭证注入（原逻辑）
     if tool_name == "call_api":
         env_provider: EnvProviderProtocol = get("system.env", expect=EnvProviderProtocol)
         api_credentials = env_provider.scan_credentials()
