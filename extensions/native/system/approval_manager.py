@@ -92,23 +92,41 @@ class ApprovalManager:
 
     def is_decided(self, signature: str):
         """
-        查该签名是否已有 always 决策。
-        返回 "allow" / "deny" / None。
+        查该签名是否已有决策。
+        返回 (decision, scope)：
+          - ("allow", "always") / ("deny", "always") —— 持久记忆（approvals.json 或表 allowed/denied）
+          - ("allow", "once")   / ("deny", "once")   —— 一次性（表 approved_once/denied_once，未消费）
+          - (None, None) —— 未决
+        once 的「消费」由调用方在工具执行后调 consume_once(signature) 完成。
         """
-        # 1. 内存/持久化记忆（approvals.json）
+        # 1. always 记忆（approvals.json）
         mem = self._load_memory()
         if signature in mem:
             d = mem[signature]
             if d.get("decision") == "allow":
-                return "allow"
+                return ("allow", d.get("scope", "always"))
             if d.get("decision") == "deny":
-                return "deny"
-        # 2. RuntimeDB 的 always 决策（allowed/denied）
+                return ("deny", d.get("scope", "always"))
         try:
             db = self._ensure()
+            # 2. 表里 always 决策（allowed/denied）
             row = db.find_decision_by_signature(signature)
             if row:
-                return row.get("decision")
+                return (row.get("decision"), "always")
+            # 3. 一次性决策（approved_once/denied_once，未消费）——不在这里消费
+            once = db.find_once_decision(signature)
+            if once:
+                return (once.get("decision"), "once")
         except Exception:
             pass
-        return None
+        return (None, None)
+
+    def consume_once(self, signature: str):
+        """消费该签名的未消费 once 决策（工具执行后调用）。"""
+        try:
+            db = self._ensure()
+            once = db.find_once_decision(signature)
+            if once:
+                db.consume_once(once["id"])
+        except Exception as e:
+            log.debug(f"⚠️ [Approval] consume_once 失败: {e}")

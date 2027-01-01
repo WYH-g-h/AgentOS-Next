@@ -23,6 +23,7 @@ class AgentState(TypedDict):
     finished: bool
     recent_calls: list
 
+
 def _is_retryable_error(e: Exception) -> bool:
     """
     判断异常是否可重试：优先异常类型，fallback 字符串匹配。
@@ -43,12 +44,12 @@ def _is_retryable_error(e: Exception) -> bool:
             return getattr(e, "status_code", 0) in (429, 500, 502, 503, 504)
     except Exception:
         pass
-    # fallback：字符串匹配（覆盖其他 provider / 未知异常）
     err_str = str(e).lower()
     return any(k in err_str for k in (
         "timeout", "timed out", "connection", "503", "502", "429",
         "rate limit", "temporarily", "overloaded", "service unavailable"
     ))
+
 
 async def _ainvoke_with_retry(llm, messages, max_retries: int = 3):
     last_exc: BaseException | None = None
@@ -156,7 +157,15 @@ def build_react_graph():
                 log.warning(f"  -> ⚠️ [预检] before_tool 异常: {e}")
                 r = None
             if r and "NEEDS_APPROVAL" in str(r):
-                pending_items.append({"tool": tc_name, "args": tc_args, "reason": str(r)})
+                import re as _re
+                m = _re.search(r"id=(\d+)", str(r))
+                approval_id = int(m.group(1)) if m else None
+                pending_items.append({
+                    "approval_id": approval_id,
+                    "tool": tc_name,
+                    "args": tc_args,
+                    "reason": str(r),
+                })
 
         if pending_items:
             log.info(f"  -> ⏳ [审批] {len(pending_items)} 个工具需人工审批，图挂起（interrupt）")
@@ -205,6 +214,9 @@ def build_react_graph():
                         tool_call_id=tool_id,
                     ), _terminal, sig
                 log.warning(f"  -> 🛡️ [钩子拦截] {tool_name}: {intercept_result}")
+                # 拦截后也触发 AFTER_TOOL（让扩展层消费 once；幂等）
+                await trigger_hook(Events.AFTER_TOOL, tool_name=tool_name, args=args,
+                                   result=str(intercept_result), collect=True)
                 return ToolMessage(content=str(intercept_result), tool_call_id=tool_id), _terminal, sig
 
             if tool_name in tool_map:
@@ -220,6 +232,9 @@ def build_react_graph():
                 except Exception as e:
                     await trigger_hook(Events.ON_TOOL_ERROR, tool_name=tool_name, error=str(e), collect=True)
                     log.error(f"  -> ❌ [工具执行失败] {tool_name}: {e}")
+                    # 失败也触发 AFTER_TOOL（消费 once，幂等）
+                    await trigger_hook(Events.AFTER_TOOL, tool_name=tool_name, args=args,
+                                       result=f"❌ {str(e)}", collect=True)
                     formatted_result = f"❌ [工具执行失败] {str(e)}"
 
                 duration = time.time() - t0
@@ -274,12 +289,9 @@ def build_react_graph():
 
     def _build_checkpointer():
         """
-        构造图状态 checkpointer：优先 SqliteSaver（持久化到 workspace/.runtime/checkpoints.db），
-        失败回退 MemorySaver（进程内存，不持久化）。
-
-        SqliteSaver 是同步版（langgraph.checkpoint.sqlite）；
-        graph.astream（async）内部会用 to_thread 包装同步 saver 方法，可正常跑。
-        DB 路径走 get("system.paths").runtime_dir（已有服务，不新增路径常量）。
+        构造图状态 checkpointer：SqliteSaver（同步）+ 异步方法桥接（子类覆写 aget_tuple 等，
+        用 asyncio.to_thread 委托同步方法）→ 兼容 graph.astream（异步）。
+        失败回退 MemorySaver。
         """
         try:
             import os
@@ -289,11 +301,29 @@ def build_react_graph():
 
             from core.definitions import keys as _keys
             from core.registry import get as _get
+
+            class AsyncCompatSqliteSaver(SqliteSaver):
+                async def aget_tuple(self, config):
+                    return await asyncio.to_thread(self.get_tuple, config)
+
+                async def alist(self, config, *, filter=None, before=None, limit=None):
+                    return await asyncio.to_thread(
+                        lambda: list(self.list(config, filter=filter, before=before, limit=limit))
+                    )
+
+                async def aput(self, config, checkpoint, metadata, new_versions):
+                    return await asyncio.to_thread(
+                        self.put, config, checkpoint, metadata, new_versions
+                    )
+
+                async def aput_writes(self, config, writes, task_id):
+                    return await asyncio.to_thread(self.put_writes, config, writes, task_id)
+
             paths = _get(_keys.PATHS)
             os.makedirs(paths.runtime_dir, exist_ok=True)
             ckpt_path = os.path.join(paths.runtime_dir, "checkpoints.db")
             conn = sqlite3.connect(ckpt_path, check_same_thread=False)
-            return SqliteSaver(conn)
+            return AsyncCompatSqliteSaver(conn)
         except Exception as e:
             log.warning(f"  -> ⚠️ [Graph] SqliteSaver 不可用，回退 MemorySaver: {e}")
             return MemorySaver()

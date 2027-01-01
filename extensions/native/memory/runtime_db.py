@@ -276,3 +276,22 @@ class RuntimeDB:
                 (signature,),
             ).fetchone()
         return dict(r) if r else None
+
+    def find_once_decision(self, signature: str):
+        """查最近一条未消费的 once 决策（approved_once/denied_once）。"""
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT id, decision, status FROM approvals WHERE signature=? AND status IN ('approved_once','denied_once') "
+                "ORDER BY id DESC LIMIT 1",
+                (signature,),
+            ).fetchone()
+        return dict(r) if r else None
+
+    def consume_once(self, approval_id: int):
+        """标记 once 决策已消费（下次同 sig 再问）。"""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE approvals SET status='consumed' WHERE id=?",
+                (approval_id,),
+            )
+            self._conn.commit()

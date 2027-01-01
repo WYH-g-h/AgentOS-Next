@@ -260,13 +260,13 @@ class AgentEngine:
                     log.warning(f"⚠️ [引擎] finally 取状态失败: {ge}")
 
                 if status == "done":
-                    final_response = last_ai_content or last_finish_summary or "（模型未返回文本内容）"
+                    final_response = last_finish_summary or last_ai_content or "（模型未返回文本内容）"
                 elif status == "error":
                     final_response = error_text or ""
                 elif status == "interrupted":
                     final_response = last_ai_content or last_finish_summary or "（等待审批）"
                 else:
-                    final_response = last_ai_content or last_finish_summary or ""
+                    final_response = last_finish_summary or last_ai_content or ""
 
                 result = {"status": status, "response": final_response, "all_messages": all_messages}
                 self._save(session_id, result)
@@ -274,7 +274,7 @@ class AgentEngine:
 
         if status == "done":
             current_state = graph.get_state(config)
-            final_response = last_ai_content or last_finish_summary or "（模型未返回文本内容）"
+            final_response = last_finish_summary or last_ai_content or "（模型未返回文本内容）"
             yield {"event": ev.META, "data": {"status": "done", "traces": traces}}
             yield {"event": ev.TEXT, "data": {"text": final_response}}
         elif status == "interrupted":
@@ -305,7 +305,7 @@ class AgentEngine:
             }, traces
 
         current_state = graph.get_state(config)
-        final_response = last_ai_content or last_finish_summary or "（模型未返回文本内容）"
+        final_response = last_finish_summary or last_ai_content or "（模型未返回文本内容）"
         result = {
             "status": "done",
             "response": final_response,
