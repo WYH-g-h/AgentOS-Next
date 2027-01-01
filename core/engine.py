@@ -205,11 +205,17 @@ class AgentEngine:
         self._save(session_id, result)
         return result
 
-    async def stream_trace(self, session_id: str, user_input: str, images: list[str] | None = None):
+    async def stream_trace(self, session_id: str, user_input: str | None = None,
+                           images: list[str] | None = None, resume: dict | None = None):
         graph = self._get_graph()
         config = self.get_config(session_id)
-        content = self._build_human_content(user_input, images)
-        inputs = self._build_inputs(session_id, content)
+
+        if resume is not None:
+            from langgraph.types import Command
+            inputs: Any = Command(resume=resume)
+        else:
+            content = self._build_human_content(user_input or "", images)
+            inputs = self._build_inputs(session_id, content)
 
         traces = []
         last_ai_content = ""
@@ -220,6 +226,12 @@ class AgentEngine:
 
         try:
             async for event in graph.astream(inputs, stream_mode="updates", config=config):
+                if "__interrupt__" in event:
+                    intr = event["__interrupt__"]
+                    payload = intr[0].value if intr else {}
+                    yield {"event": ev.APPROVAL_REQUIRED, "data": payload}
+                    status = "interrupted"
+                    break
                 for entry in _parse_event(event):
                     traces.append(entry["item"])
                     if entry["ai_content"]:
@@ -251,6 +263,8 @@ class AgentEngine:
                     final_response = last_ai_content or last_finish_summary or "（模型未返回文本内容）"
                 elif status == "error":
                     final_response = error_text or ""
+                elif status == "interrupted":
+                    final_response = last_ai_content or last_finish_summary or "（等待审批）"
                 else:
                     final_response = last_ai_content or last_finish_summary or ""
 
@@ -263,8 +277,10 @@ class AgentEngine:
             final_response = last_ai_content or last_finish_summary or "（模型未返回文本内容）"
             yield {"event": ev.META, "data": {"status": "done", "traces": traces}}
             yield {"event": ev.TEXT, "data": {"text": final_response}}
+        elif status == "interrupted":
+            yield {"event": ev.META, "data": {"status": "interrupted", "traces": traces}}
 
-    async def _execute(self, config, inputs, *, collect_trace: bool = False):
+    async def _execute(self, config, inputs: Any, *, collect_trace: bool = False):
         graph = self._get_graph()
         traces = []
         last_ai_content = ""
@@ -310,3 +326,12 @@ class AgentEngine:
             memory_store.save_execution_trace(session_id, result["all_messages"])
         except Exception as e:
             log.warning(f"⚠️ [引擎] 保存失败: {e}")
+
+    async def resume(self, session_id: str, resume: dict | None = None):
+        """恢复挂起的图（审批后调用）。返回结果（非流式）。"""
+        config = self.get_config(session_id)
+        from langgraph.types import Command
+        inputs: Any = Command(resume=resume or {"approval_id": 0})
+        result, _ = await self._execute(config, inputs, collect_trace=False)
+        self._save(session_id, result)
+        return result

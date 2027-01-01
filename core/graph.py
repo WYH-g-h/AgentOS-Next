@@ -7,6 +7,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
+from langgraph.types import interrupt
 
 from core.config import get_config
 from core.definitions import keys
@@ -139,6 +140,27 @@ def build_react_graph():
 
         actual_tool_calls = last_msg.tool_calls[:max_tools]
         dropped_tool_calls = last_msg.tool_calls[max_tools:]
+
+        # ---- 审批预检：串行跑 before_tool（不执行工具），有 NEEDS_APPROVAL → interrupt 挂起 ----
+        pending_items = []
+        for tc in actual_tool_calls:
+            tc_name = tc.get("name")
+            tc_args = tc.get("args") or {}
+            if not tc_name or not str(tc_name).strip():
+                continue
+            try:
+                r = await trigger_hook(
+                    Events.BEFORE_TOOL, tool_name=tc_name, args=tc_args, fail_closed=True
+                )
+            except Exception as e:
+                log.warning(f"  -> ⚠️ [预检] before_tool 异常: {e}")
+                r = None
+            if r and "NEEDS_APPROVAL" in str(r):
+                pending_items.append({"tool": tc_name, "args": tc_args, "reason": str(r)})
+
+        if pending_items:
+            log.info(f"  -> ⏳ [审批] {len(pending_items)} 个工具需人工审批，图挂起（interrupt）")
+            interrupt({"type": "approval", "items": pending_items})
 
         prev_calls = list(state.get("recent_calls") or [])
         REPEAT_THRESHOLD = 3

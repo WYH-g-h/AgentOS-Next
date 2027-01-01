@@ -45,12 +45,6 @@ app.add_middleware(
 
 # ---------- Pydantic 模型 ----------
 
-class ChatRequest(BaseModel):
-    session_id: str
-    query: str
-    images: list[str] | None = None
-
-
 class ChatResponse(BaseModel):
     status: str
     response: str
@@ -67,9 +61,18 @@ class RenameSessionRequest(BaseModel):
 class ProfileSwitchRequest(BaseModel):
     profile_id: str
 
+
 class ApprovalDecisionRequest(BaseModel):
     decision: str      # allow | deny
     scope: str = "once"  # once | always | never_ask
+
+
+class ChatRequest(BaseModel):
+    session_id: str
+    query: str | None = None
+    images: list[str] | None = None
+    resume: dict | None = None
+
 # ---------- 健康 / 模型 / Profile / 工具 ----------
 
 @app.get("/health")
@@ -168,7 +171,10 @@ async def get_session_traces(session_id: str):
 @app.post("/chat", response_model=ChatResponse)
 async def chat(req: ChatRequest):
     try:
-        res = await agent_engine.chat(req.session_id, req.query, images=req.images)
+        if req.resume is not None:
+            res = await agent_engine.resume(req.session_id, resume=req.resume)
+        else:
+            res = await agent_engine.chat(req.session_id, req.query or "", images=req.images)
         return ChatResponse(status=res["status"], response=res["response"])
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -177,10 +183,18 @@ async def chat(req: ChatRequest):
 @app.post("/chat/stream")
 async def chat_stream(req: ChatRequest):
     async def event_generator():
+        end_status = "done"
         try:
-            async for chunk in agent_engine.stream_trace(req.session_id, req.query, images=req.images):
+            async for chunk in agent_engine.stream_trace(
+                req.session_id, req.query, images=req.images, resume=req.resume
+            ):
+                # 捕获 meta 的 status（interrupted 时 end 用 interrupted）
+                if chunk.get("event") == ev.META:
+                    d = chunk.get("data") or {}
+                    if d.get("status") == "interrupted":
+                        end_status = "interrupted"
                 yield ev.format_sse(chunk)
-            yield ev.format_sse({"event": ev.END, "data": {}})
+            yield ev.format_sse({"event": ev.END, "data": {"status": end_status}})
         except Exception as e:
             yield ev.format_sse({"event": ev.ERROR, "data": str(e)})
     return EventSourceResponse(event_generator())
