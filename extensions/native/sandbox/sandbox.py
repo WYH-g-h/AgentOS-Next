@@ -317,6 +317,11 @@ class LocalSandbox(SandboxProtocol):
                 f"路径在工作区外（{path}），当前 path_mode=workspace。"
                 f"可编辑 config/permissions.json 设置 path_mode / extra_allowed_paths。"
             )
+        if path_mode == "readonly":
+            if mode == "write":
+                return f"当前 path_mode=readonly（全局只读），禁止写工作区外路径（{path}）。如需写请设 path_mode=full。"
+            # readonly 允许读任何外部路径
+            return None
         if path_mode == "read_ext" and mode == "write":
             return f"当前 path_mode=read_ext，禁止写工作区外路径（{path}）。如需写请设 path_mode=full。"
 

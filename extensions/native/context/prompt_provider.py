@@ -15,18 +15,27 @@ class PromptProvider(PromptProviderProtocol):
         self._cache = {}
 
     def build_system_prompt(self) -> tuple[str, str]:
-        # 输入指纹（用于缓存命中）
+        # capabilities：skills/memory 开关（profile 可关；默认开）
+        try:
+            from core.config import get_config
+            caps = get_config().get("capabilities") or {}
+        except Exception:
+            caps = {"skills": True, "memory": True}
+        skills_on = bool(caps.get("skills", True))
+        memory_on = bool(caps.get("memory", True))
+
         idx = ""
-        if self.inject_memory_index:
+        if self.inject_memory_index and memory_on:
             try:
                 idx = get(keys.WORKSPACE).read_index() or ""
             except Exception:
                 idx = ""
         skills_prompt = ""
-        try:
-            skills_prompt = get(keys.SKILL_ROUTER).get_metadata_prompt() or ""
-        except Exception:
-            pass
+        if skills_on:
+            try:
+                skills_prompt = get(keys.SKILL_ROUTER).get_metadata_prompt() or ""
+            except Exception:
+                pass
         profile_id = ""
         profile_extra = ""
         try:

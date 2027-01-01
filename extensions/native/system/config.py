@@ -190,6 +190,13 @@ def resolve_config() -> dict:
     base["allowed_tools"] = prof.get("allowed_tools")
     base["blocked_tools"] = prof.get("blocked_tools") or []
     base["system_prompt_extra"] = (prof.get("system_prompt_extra") or "").strip()
+    # ---- capabilities（模式开关：tools/skills/memory；默认全 true）----
+    _caps = prof.get("capabilities") or {}
+    base["capabilities"] = {
+        "tools": bool(_caps.get("tools", True)),
+        "skills": bool(_caps.get("skills", True)),
+        "memory": bool(_caps.get("memory", True)),
+    }
     # 压缩预算：profile.history_token_budget 覆盖 soft，hard = 1.5×
     if prof.get("history_token_budget"):
         soft = int(prof["history_token_budget"])
@@ -211,6 +218,8 @@ def resolve_config() -> dict:
         base["keep_recent_rounds"] = _env_int("AGENT_COMPRESS_KEEP_ROUNDS")
     base["is_cloud"] = IS_CLOUD
     base["allow_insecure_ssl"] = ALLOW_INSECURE_SSL
+
+    base.setdefault("capabilities", {"tools": True, "skills": True, "memory": True})
 
     # ---- 字段补齐 / 兜底 ----
     base.pop("system_prompt", None)          # 大文本不走 config（prompt_provider 直接读 NATIVE_CONF）
@@ -263,6 +272,7 @@ def _detect_source(field: str) -> str:
         "system_prompt_extra": "system_prompt_extra",
         "soft_limit": "history_token_budget",   # profile 的 history_token_budget → soft_limit
         "hard_limit": "history_token_budget",
+        "capabilities": "capabilities",
     }
     if field in profile_fields:
         pk = profile_fields[field]

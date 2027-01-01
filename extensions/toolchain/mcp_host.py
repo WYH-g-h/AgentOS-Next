@@ -32,6 +32,10 @@ def _apply_profile_tool_filter(tools: list) -> list:
         cfg = get_config()
     except Exception:
         return tools
+        # capabilities.tools == false → 不绑任何工具
+    caps = cfg.get("capabilities") or {}
+    if not caps.get("tools", True):
+        return []
     allowed = cfg.get("allowed_tools")
     blocked = cfg.get("blocked_tools") or []
     if allowed is not None:
